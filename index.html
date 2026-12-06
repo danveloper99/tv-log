@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#262a36">
 <title>追劇紀錄</title>
-<link rel="stylesheet" href="style.css?v=20261206g">
+<link rel="stylesheet" href="style.css?v=20261206h">
 </head>
 <body>
 <header class="top">
@@ -44,6 +44,7 @@
       </label>
       <div id="suggest" class="suggest" hidden></div>
       <div id="picked" class="picked" hidden></div>
+      <div id="seenBefore" class="seen" hidden></div>
     </div>
     <div class="seg" role="radiogroup" aria-label="類型">
       <label><input type="radio" name="mediaType" value="tv" checked><span>電視劇</span></label>
@@ -70,6 +71,14 @@
         <input name="platform" list="whereList" placeholder="Netflix、電影院…" autocomplete="off">
         <datalist id="whereList"></datalist>
       </label>
+    </div>
+    <div class="times-row">
+      <span>看過幾次</span>
+      <div class="stepper">
+        <button type="button" id="timesMinus" aria-label="減一次">−</button>
+        <input name="timesWatched" type="number" min="1" value="1" inputmode="numeric" aria-label="看過幾次">
+        <button type="button" id="timesPlus" aria-label="加一次">＋</button>
+      </div>
     </div>
     <fieldset class="stars-field">
       <legend>評分</legend>
@@ -132,9 +141,9 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="store.js?v=20261206g"></script>
-<script src="app.js?v=20261206g"></script>
-<script src="rec.js?v=20261206g"></script>
-<script src="netflix.js?v=20261206g"></script>
+<script src="store.js?v=20261206h"></script>
+<script src="app.js?v=20261206h"></script>
+<script src="rec.js?v=20261206h"></script>
+<script src="netflix.js?v=20261206h"></script>
 </body>
 </html>

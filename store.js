@@ -14,6 +14,7 @@
 //   totalEpisodes    TMDB 上的總集數（劇）或 null
 //   status      'finished' 看完了 | 'watching' 還沒看完 | '' 不確定（電影預設 finished）
 //   statusManual     true = 使用者手動設定的，不要自動覆蓋
+//   timesWatched     看過幾次（預設 1，重看就加）
 //   createdAt / updatedAt  ISO 時間；deleted: true 代表已刪除（保留以便同步）
 // 合併規則：同一 id 以 updatedAt 較新者為準。
 const Store = (() => {
@@ -47,6 +48,7 @@ const Store = (() => {
       rating: Math.max(0, Math.min(5, Number(e.rating) || 0)),
       genres: Array.isArray(e.genres) ? e.genres : [],
       note: e.note || '', posterPath: e.posterPath || null,
+      timesWatched: e.timesWatched > 1 ? Math.floor(Number(e.timesWatched)) : 1,
       episodesWatched: e.episodesWatched > 0 ? Number(e.episodesWatched) : null,
       totalEpisodes: e.totalEpisodes > 0 ? Number(e.totalEpisodes) : null,
       status: ['finished', 'watching'].includes(e.status) ? e.status : (e.mediaType === 'movie' && !e.statusManual ? 'finished' : ''),

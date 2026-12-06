@@ -58,6 +58,16 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .item .tags { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
 .item .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
 .stag { display: inline-block; font-size: 12px; border-radius: 999px; padding: 0 8px; margin-left: 6px; vertical-align: 1px; white-space: nowrap; }
+.seen { border: 1px solid #6b5a2e; background: #3e3828; color: #ffe2a0; border-radius: 10px; padding: 10px 12px; margin: -4px 0 12px; font-size: 14px; }
+.seen .seen-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.seen button { border: 1px solid #8a7640; background: #4d4430; color: #fff; border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+.seen button.go { background: var(--accent); border-color: var(--accent); }
+.stag.times { background: #3c4a6e; color: #c5d4ff; }
+.times-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 14px; color: var(--muted); }
+.stepper { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.stepper button { width: 44px; height: 44px; border: 0; background: var(--card); font-size: 22px; }
+.stepper input { width: 56px; text-align: center; border: 0; border-radius: 0; padding: 10px 0; -moz-appearance: textfield; }
+.stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .stag.finished { background: #2f5a45; color: #b8f0d0; }
 .stag.watching { background: #5c4a26; color: #ffd98a; }
 .seg3 span { font-size: 15px; padding: 9px 4px; }

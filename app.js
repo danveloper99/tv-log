@@ -23,6 +23,9 @@
   }
 
   function statusTag(e) {
+    return progressTag(e) + (e.timesWatched > 1 ? `<span class="stag times">看了 ${e.timesWatched} 次</span>` : '');
+  }
+  function progressTag(e) {
     const ep = e.episodesWatched ? (e.totalEpisodes ? `${e.episodesWatched}/${e.totalEpisodes} 集` : `看了 ${e.episodesWatched} 集`) : '';
     if (e.status === 'finished') return `<span class="stag finished">看完了${e.mediaType === 'tv' && ep ? ' · ' + ep : ''}</span>`;
     if (e.status === 'watching') return `<span class="stag watching">還沒看完${ep ? ' · ' + ep : ''}</span>`;
@@ -116,6 +119,7 @@
     form.elements.platform.value = e ? e.platform : '';
     form.elements.genres.value = e ? (e.genres || []).join(', ') : '';
     form.elements.note.value = e ? e.note : '';
+    form.elements.timesWatched.value = e ? e.timesWatched || 1 : 1;
     form.elements.episodesWatched.value = e && e.episodesWatched ? e.episodesWatched : '';
     form.elements.totalEpisodes.value = e && e.totalEpisodes ? e.totalEpisodes : '';
     form.querySelector(`input[name=status][value=${e && e.statusManual ? e.status || 'auto' : 'auto'}]`).checked = true;
@@ -123,6 +127,7 @@
     setRating(e ? e.rating : 0);
     setPicked(e && e.tmdbId ? { tmdbId: e.tmdbId, posterPath: e.posterPath, title: e.title, mediaType: e.mediaType } : null);
     hideSuggest();
+    checkSeen();
     $('#deleteBtn').hidden = !e;
     refreshDatalists();
     editor.showModal();
@@ -145,12 +150,16 @@
       tmdbId: tmdb ? tmdb.tmdbId : null,
       posterPath: tmdb ? tmdb.posterPath : null,
       ...statusFields(),
+      timesWatched: Math.max(1, Math.floor(Number(form.elements.timesWatched.value) || 1)),
     });
     backfillEpisodes();
     editor.close();
     toast(editingId ? '已更新' : '已新增');
   });
   $('#cancelBtn').onclick = () => editor.close();
+
+  $('#timesMinus').onclick = () => { const f = form.elements.timesWatched; f.value = Math.max(1, (Number(f.value) || 1) - 1); };
+  $('#timesPlus').onclick = () => { const f = form.elements.timesWatched; f.value = (Number(f.value) || 1) + 1; };
 
   function syncTypeClass() {
     form.classList.toggle('is-movie', form.querySelector('input[name=mediaType]:checked').value === 'movie');
@@ -183,7 +192,29 @@
       <button type="button" class="x" aria-label="取消對應">×</button>`;
     el.querySelector('.x').onclick = () => setPicked(null);
   }
+  // 新增時如果這部已經記過，提醒並可直接記成「再看一次」
+  function findSeen() {
+    if (editingId) return null;
+    const t = form.elements.title.value.trim().toLowerCase();
+    return Store.all().find(e => (tmdb && e.tmdbId && e.tmdbId === tmdb.tmdbId) || (t && e.title.trim().toLowerCase() === t)) || null;
+  }
+  function checkSeen() {
+    const box = $('#seenBefore'), e = findSeen();
+    if (!e) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = `你看過了：${esc(e.title)}（${esc(e.watchedAt || '日期不明')}${e.timesWatched > 1 ? `，已看 ${e.timesWatched} 次` : ''}）
+      <div class="seen-actions"><button type="button" class="go" data-act="again">記成再看一次</button><button type="button" data-act="open">打開那筆</button></div>`;
+    box.querySelector('[data-act=again]').onclick = () => {
+      editor.close(); openEditor(e.id);
+      form.elements.timesWatched.value = (e.timesWatched || 1) + 1;
+      form.elements.watchedAt.value = today();
+      toast('已改成第 ' + ((e.timesWatched || 1) + 1) + ' 次，日期改成今天，確認後按儲存');
+    };
+    box.querySelector('[data-act=open]').onclick = () => { editor.close(); openEditor(e.id); };
+  }
+
   form.elements.title.addEventListener('input', () => {
+    checkSeen();
     const q = form.elements.title.value.trim();
     if (tmdb && q !== tmdb.title) setPicked(null);
     clearTimeout(sgTimer);
@@ -218,6 +249,7 @@
     form.elements.totalEpisodes.value = '';
     syncTypeClass();
     hideSuggest();
+    checkSeen();
   });
   form.elements.title.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !sg.hidden) { ev.preventDefault(); hideSuggest(); } });
   $('#deleteBtn').onclick = () => {
