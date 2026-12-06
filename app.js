@@ -341,13 +341,14 @@
     await doSync(false);
   };
   // ---------- 向 TMDB 查總集數，判斷看完了沒 ----------
-  // 舊版匯入只把集數寫在心得裡（「Netflix 匯入：看了 N 集」），把它搬到 episodesWatched；
+  // 舊版匯入只把集數寫在心得裡（「Netflix 匯入：看了 N 集」），把它搬到 episodesWatched，並把這行自動字眼從心得刪掉；
   // 已有集數和總集數但還沒判斷的，補上看完了沒
   function migrateEpisodes() {
     for (const e of Store.all()) {
       if (e.mediaType !== 'tv') continue;
       const patch = {};
       if (!e.episodesWatched) { const m = (e.note || '').match(/Netflix 匯入：看了 (\d+) 集/); if (m) patch.episodesWatched = +m[1]; }
+      if (/^Netflix 匯入/m.test(e.note || '')) patch.note = e.note.split('\n').filter(l => !l.startsWith('Netflix 匯入')).join('\n').trim();
       const st = Store.autoStatus({ ...e, ...patch });
       if (st && st !== e.status) patch.status = st;
       if (Object.keys(patch).length) Store.save({ id: e.id, ...patch });

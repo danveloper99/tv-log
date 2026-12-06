@@ -199,7 +199,7 @@ const Netflix = (() => {
   function doImport() {
     const all = state.view.filter(i => i.checked);
     const ups = all.filter(i => i.update), pick = all.filter(i => !i.dup);
-    const noteOf = i => i.mediaType === 'tv' && i.count > 1 ? `Netflix 匯入：看了 ${i.count} 集（${i.first} ～ ${i.watchedAt}）` : '';
+    const noteOf = () => ''; // 集數存在 episodesWatched，心得欄不再自動寫字
     ups.forEach(i => {
       const cur = Store.get(i.update.id); if (!cur) return;
       const userNotes = (cur.note || '').split('\n').filter(n => n && !n.startsWith('Netflix 匯入'));
