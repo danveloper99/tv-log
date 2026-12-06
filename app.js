@@ -297,6 +297,15 @@
     }
   }
 
+  $('#deleteAllBtn').onclick = async () => {
+    const n = Store.all().length;
+    if (!n) { toast('目前沒有紀錄'); return; }
+    if (!confirm(`確定要刪除全部 ${n} 筆紀錄嗎？\n手機、電腦和 Google 試算表都會一起刪除。`)) return;
+    Store.removeAll();
+    $('#menu').close();
+    toast(`已刪除 ${n} 筆`);
+    await doSync(false);
+  };
   $('#netflixBtn').onclick = () => { $('#menu').close(); Netflix.open(); };
   window.TVLog = { toast, backfillPosters };
 

@@ -121,6 +121,13 @@ const Store = (() => {
       const e = entries.find(x => x.id === id);
       if (e) { e.deleted = true; e.updatedAt = now(); persist(); scheduleSync(); }
     },
+    // 全部標記為刪除（保留刪除標記，同步後其他裝置和試算表也會一起刪掉，不會被同步回來）
+    removeAll() {
+      const t = now(); let n = 0;
+      entries.forEach(e => { if (!e.deleted) { e.deleted = true; e.updatedAt = t; n++; } });
+      local.posterTried = [];
+      persist(); scheduleSync(); return n;
+    },
     merge(incoming) { const r = mergeList(incoming); persist(); scheduleSync(); return r; },
 
     settings() { return { ...settings }; },
