@@ -26,7 +26,8 @@
     const ep = e.episodesWatched ? (e.totalEpisodes ? `${e.episodesWatched}/${e.totalEpisodes} 集` : `看了 ${e.episodesWatched} 集`) : '';
     if (e.status === 'finished') return `<span class="stag finished">看完了${e.mediaType === 'tv' && ep ? ' · ' + ep : ''}</span>`;
     if (e.status === 'watching') return `<span class="stag watching">還沒看完${ep ? ' · ' + ep : ''}</span>`;
-    return ep ? `<span class="stag">${ep}</span>` : '';
+    if (ep) return `<span class="stag">${ep}</span>`;
+    return e.mediaType === 'tv' && e.totalEpisodes ? `<span class="stag">共 ${e.totalEpisodes} 集</span>` : '';
   }
 
   function coverHtml(e) {
@@ -340,10 +341,24 @@
     await doSync(false);
   };
   // ---------- 向 TMDB 查總集數，判斷看完了沒 ----------
+  // 舊版匯入只把集數寫在心得裡（「Netflix 匯入：看了 N 集」），把它搬到 episodesWatched；
+  // 已有集數和總集數但還沒判斷的，補上看完了沒
+  function migrateEpisodes() {
+    for (const e of Store.all()) {
+      if (e.mediaType !== 'tv') continue;
+      const patch = {};
+      if (!e.episodesWatched) { const m = (e.note || '').match(/Netflix 匯入：看了 (\d+) 集/); if (m) patch.episodesWatched = +m[1]; }
+      const st = Store.autoStatus({ ...e, ...patch });
+      if (st && st !== e.status) patch.status = st;
+      if (Object.keys(patch).length) Store.save({ id: e.id, ...patch });
+    }
+  }
+
   let epBusy = false, epAgain = false;
   async function backfillEpisodes() {
     if (!Store.local().gasUrl) return;
     if (epBusy) { epAgain = true; return; }
+    migrateEpisodes();
     const tried = new Set(Store.local().epTried || []);
     const todo = Store.all().filter(e => e.mediaType === 'tv' && e.tmdbId && !e.totalEpisodes && !tried.has(e.id));
     if (!todo.length) return;

@@ -165,19 +165,26 @@ const Netflix = (() => {
   function renderList() {
     const have = existingTitles();
     const items = state.items.filter(i => !state.profile || i.profile === state.profile);
-    items.forEach(i => { i.dup = have.has(i.title.toLowerCase()); i.strays = straysOf(i); if (i.checked == null) i.checked = !i.dup; });
+    const byTitle = new Map(Store.all().map(e => [e.title.trim().toLowerCase(), e]));
+    items.forEach(i => {
+      i.dup = have.has(i.title.toLowerCase()); i.strays = straysOf(i);
+      // 已經記過的劇：如果這次集數比較多或日期比較新，就更新集數（重匯可以跟上追劇進度）
+      const ex = i.dup ? byTitle.get(i.title.toLowerCase()) : null;
+      i.update = ex && i.mediaType === 'tv' && (i.count > (ex.episodesWatched || 0) || i.watchedAt > ex.watchedAt) ? ex : null;
+      if (i.checked == null) i.checked = !i.dup || !!i.update;
+    });
     const fix = items.filter(i => i.checked && i.strays.length).reduce((a, i) => a + i.strays.length, 0);
     state.view = items;
     const n = items.filter(i => i.checked).length;
     dlg.querySelector('#nfBody').innerHTML = `
       <div class="nf-bar">
         ${state.profiles.length > 1 ? `<select id="nfProfile" aria-label="個人檔案">${state.profiles.map(p => `<option ${p === state.profile ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
-        <span class="muted small">找到 ${items.length} 部，已選 ${n} 部${items.some(i => i.dup) ? '（灰色的是已經記過的）' : ''}${fix ? `。之前被拆開的 ${fix} 筆會合併回去` : ''}</span>
+        <span class="muted small">找到 ${items.length} 部，已選 ${n} 部${items.some(i => i.dup && !i.update) ? '（灰色的是已經記過的）' : ''}${items.some(i => i.update) ? `，其中 ${items.filter(i => i.update && i.checked).length} 部會更新看過的集數` : ''}${fix ? `。之前被拆開的 ${fix} 筆會合併回去` : ''}</span>
         <button type="button" class="linkish" id="nfAll">全選</button><button type="button" class="linkish" id="nfNone">全不選</button>
       </div>
       <div class="nf-list">${items.map((i, k) => `
-        <label class="nf-row${i.dup ? ' dup' : ''}"><input type="checkbox" data-k="${k}" ${i.checked ? 'checked' : ''}>
-          <span><div>${esc(i.title)}</div><div class="sub">${i.mediaType === 'tv' ? `電視劇 · ${i.count} 集` : '電影'} · ${esc(i.watchedAt || '日期不明')}${i.strays.length ? ` · 合併之前拆開的 ${i.strays.length} 筆` : ''}</div></span>
+        <label class="nf-row${i.dup && !i.update ? ' dup' : ''}"><input type="checkbox" data-k="${k}" ${i.checked ? 'checked' : ''}>
+          <span><div>${esc(i.title)}</div><div class="sub">${i.mediaType === 'tv' ? `電視劇 · ${i.count} 集` : '電影'} · ${esc(i.watchedAt || '日期不明')}${i.strays.length ? ` · 合併之前拆開的 ${i.strays.length} 筆` : ''}${i.update ? ` · 更新集數（原本 ${i.update.episodesWatched || '?'} 集）` : ''}</div></span>
         </label>`).join('')}</div>
       <p class="muted small">匯入後評分是空的，可以之後再補；海報和類型會自動去 TMDB 找。</p>`;
     dlg.querySelector('#nfGo').disabled = !n;
@@ -190,7 +197,19 @@ const Netflix = (() => {
   }
 
   function doImport() {
-    const pick = state.view.filter(i => i.checked);
+    const all = state.view.filter(i => i.checked);
+    const ups = all.filter(i => i.update), pick = all.filter(i => !i.dup);
+    const noteOf = i => i.mediaType === 'tv' && i.count > 1 ? `Netflix 匯入：看了 ${i.count} 集（${i.first} ～ ${i.watchedAt}）` : '';
+    ups.forEach(i => {
+      const cur = Store.get(i.update.id); if (!cur) return;
+      const userNotes = (cur.note || '').split('\n').filter(n => n && !n.startsWith('Netflix 匯入'));
+      const ew = Math.max(i.count, cur.episodesWatched || 0);
+      const patch = { id: cur.id, episodesWatched: ew, watchedAt: i.watchedAt > cur.watchedAt ? i.watchedAt : cur.watchedAt,
+        note: [noteOf(i), ...userNotes].filter(Boolean).join('\n') };
+      const st = Store.autoStatus({ ...cur, ...patch });
+      if (st) patch.status = st;
+      Store.save(patch);
+    });
     const list = pick.map(i => {
       const old = i.strays || [];
       const userNotes = old.map(e => e.note).filter(n => n && !n.startsWith('Netflix 匯入'));
@@ -198,13 +217,13 @@ const Netflix = (() => {
         title: i.title, mediaType: i.mediaType, watchedAt: i.watchedAt, platform: 'Netflix',
         episodesWatched: i.mediaType === 'tv' ? i.count : null,
         rating: Math.max(0, ...old.map(e => e.rating || 0)), genres: [],
-        note: [i.mediaType === 'tv' && i.count > 1 ? `Netflix 匯入：看了 ${i.count} 集（${i.first} ～ ${i.watchedAt}）` : '', ...userNotes].filter(Boolean).join('\n'),
+        note: [noteOf(i), ...userNotes].filter(Boolean).join('\n'),
       };
     });
     pick.forEach(i => (i.strays || []).forEach(e => Store.remove(e.id)));
     Store.saveMany(list);
     dlg.close();
-    if (window.TVLog) { TVLog.toast(`已匯入 ${list.length} 部，正在找海報和類型…`); TVLog.backfillPosters(); }
+    if (window.TVLog) { TVLog.toast(`已匯入 ${list.length} 部${ups.length ? `、更新 ${ups.length} 部` : ''}，正在找海報、類型和總集數…`); TVLog.backfillPosters(); }
   }
 
   function open() { ensureDialog(); state = null; dlg.querySelector('#nfBody').innerHTML = ''; dlg.querySelector('#nfGo').disabled = true; dlg.showModal(); }
