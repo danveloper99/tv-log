@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#363c4d"/><stop offset="1" stop-color="#232733"/>
+    </linearGradient>
+    <linearGradient id="tv" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff8f70"/><stop offset="1" stop-color="#f0623f"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- antennae -->
+  <path d="M200 92 L250 150 M312 92 L262 150" stroke="#ff7a59" stroke-width="22" stroke-linecap="round"/>
+  <!-- tv body -->
+  <rect x="88" y="142" width="336" height="250" rx="54" fill="url(#tv)"/>
+  <!-- screen -->
+  <rect x="122" y="174" width="268" height="186" rx="34" fill="#2b3040"/>
+  <!-- star -->
+  <path d="M256 196 L278.6 241.8 L329.1 249.1 L292.6 284.7 L301.2 335 L256 311.2 L210.8 335 L219.4 284.7 L182.9 249.1 L233.4 241.8 Z" fill="#ffc53d"/>
+  <!-- legs -->
+  <path d="M178 392 L160 428 M334 392 L352 428" stroke="#ff7a59" stroke-width="22" stroke-linecap="round"/>
+</svg>

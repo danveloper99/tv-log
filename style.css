@@ -23,7 +23,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 
 .top { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 6px; }
-.top h1 { font-size: 24px; margin: 0; letter-spacing: .5px; }
+.top h1 { font-size: 24px; margin: 0; letter-spacing: .5px; display: flex; align-items: center; gap: 10px; }
+.top .logo { width: 34px; height: 34px; }
 .icon-btn { background: none; border: 0; font-size: 26px; padding: 4px 10px; color: var(--muted); }
 
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 14px; }
