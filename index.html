@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#262a36">
 <title>追劇紀錄</title>
-<link rel="stylesheet" href="style.css?v=20261206h">
+<link rel="stylesheet" href="style.css?v=20261206i">
 </head>
 <body>
 <header class="top">
@@ -58,6 +58,15 @@
         <input name="totalEpisodes" type="number" min="0" inputmode="numeric" placeholder="會自動從 TMDB 帶入">
       </label>
     </div>
+    <div class="row tv-only">
+      <label>看到第幾季
+        <input name="progSeason" type="number" min="1" inputmode="numeric" placeholder="例如 2">
+      </label>
+      <label>第幾集
+        <input name="progEpisode" type="number" min="1" inputmode="numeric" placeholder="例如 3">
+      </label>
+    </div>
+    <div id="seasonList" class="seasons tv-only" hidden></div>
     <div class="seg seg3" role="radiogroup" aria-label="看完了沒">
       <label><input type="radio" name="status" value="auto" checked><span>自動判斷</span></label>
       <label><input type="radio" name="status" value="finished"><span>看完了</span></label>
@@ -141,9 +150,9 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="store.js?v=20261206h"></script>
-<script src="app.js?v=20261206h"></script>
-<script src="rec.js?v=20261206h"></script>
-<script src="netflix.js?v=20261206h"></script>
+<script src="store.js?v=20261206i"></script>
+<script src="app.js?v=20261206i"></script>
+<script src="rec.js?v=20261206i"></script>
+<script src="netflix.js?v=20261206i"></script>
 </body>
 </html>

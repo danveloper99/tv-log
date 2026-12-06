@@ -25,10 +25,21 @@
   function statusTag(e) {
     return progressTag(e) + (e.timesWatched > 1 ? `<span class="stag times">看了 ${e.timesWatched} 次</span>` : '');
   }
+  // 「第 2 季第 3 集」；只有一季時省略季
+  function whereText(e) {
+    const p = e.progress; if (!p) return '';
+    const multi = (e.seasons || []).length > 1 || (e.seasons || []).some(s => s.n > 1) || (p.season && p.season > 1);
+    const s = multi && p.season ? `第 ${p.season} 季` : '';
+    const ep = p.episode ? `第 ${p.episode} 集` : (p.episodeTitle ? `「${p.episodeTitle}」` : '');
+    return s + ep;
+  }
   function progressTag(e) {
+    const ns = (e.seasons || []).filter(s => s.total).length;
     const ep = e.episodesWatched ? (e.totalEpisodes ? `${e.episodesWatched}/${e.totalEpisodes} 集` : `看了 ${e.episodesWatched} 集`) : '';
-    if (e.status === 'finished') return `<span class="stag finished">看完了${e.mediaType === 'tv' && ep ? ' · ' + ep : ''}</span>`;
-    if (e.status === 'watching') return `<span class="stag watching">還沒看完${ep ? ' · ' + ep : ''}</span>`;
+    const where = whereText(e);
+    if (e.status === 'finished') return `<span class="stag finished">看完了${e.mediaType === 'tv' ? (ns > 1 ? ` · 共 ${ns} 季` : ep ? ' · ' + ep : '') : ''}</span>`;
+    if (e.status === 'watching') return `<span class="stag watching">${where ? '看到' + where : '還沒看完'}${ns > 1 ? ` · 共 ${ns} 季` : ep ? ' · ' + ep : ''}</span>`;
+    if (where) return `<span class="stag">看到${where}</span>`;
     if (ep) return `<span class="stag">${ep}</span>`;
     return e.mediaType === 'tv' && e.totalEpisodes ? `<span class="stag">共 ${e.totalEpisodes} 集</span>` : '';
   }
@@ -120,6 +131,10 @@
     form.elements.genres.value = e ? (e.genres || []).join(', ') : '';
     form.elements.note.value = e ? e.note : '';
     form.elements.timesWatched.value = e ? e.timesWatched || 1 : 1;
+    form.elements.progSeason.value = e && e.progress && e.progress.season ? e.progress.season : '';
+    form.elements.progEpisode.value = e && e.progress && e.progress.episode ? e.progress.episode : '';
+    editingSeasons = e ? e.seasons || [] : [];
+    renderSeasons();
     form.elements.episodesWatched.value = e && e.episodesWatched ? e.episodesWatched : '';
     form.elements.totalEpisodes.value = e && e.totalEpisodes ? e.totalEpisodes : '';
     form.querySelector(`input[name=status][value=${e && e.statusManual ? e.status || 'auto' : 'auto'}]`).checked = true;
@@ -161,6 +176,25 @@
   $('#timesMinus').onclick = () => { const f = form.elements.timesWatched; f.value = Math.max(1, (Number(f.value) || 1) - 1); };
   $('#timesPlus').onclick = () => { const f = form.elements.timesWatched; f.value = (Number(f.value) || 1) + 1; };
 
+  let editingSeasons = [];
+  function renderSeasons() {
+    const box = $('#seasonList');
+    const ss = editingSeasons;
+    if (!ss.length) { box.hidden = true; box.innerHTML = ''; return; }
+    const ps = Number(form.elements.progSeason.value) || null, pe = Number(form.elements.progEpisode.value) || null;
+    box.hidden = false;
+    box.innerHTML = ss.map(s => {
+      const done = s.total && ((s.watched && s.watched >= s.total) || (ps && (s.n < ps || (s.n === ps && pe && pe >= s.total))));
+      const here = ps === s.n;
+      return `<div class="srow${done ? ' done' : ''}${here ? ' here' : ''}">
+        <span>第 ${s.n} 季</span>
+        <span class="muted">${s.watched ? `看過 ${s.watched} 集` : ''}${s.watched && s.total ? ' / ' : ''}${s.total ? `共 ${s.total} 集` : ''}</span>
+        <span class="mark">${done ? '✓' : here ? '看到這裡' : ''}</span></div>`;
+    }).join('');
+  }
+  form.elements.progSeason.addEventListener('input', renderSeasons);
+  form.elements.progEpisode.addEventListener('input', renderSeasons);
+
   function syncTypeClass() {
     form.classList.toggle('is-movie', form.querySelector('input[name=mediaType]:checked').value === 'movie');
   }
@@ -172,9 +206,15 @@
     const pick = form.querySelector('input[name=status]:checked').value;
     const ew = mediaType === 'tv' ? Number(form.elements.episodesWatched.value) || null : null;
     const te = mediaType === 'tv' ? Number(form.elements.totalEpisodes.value) || null : null;
-    const f = { episodesWatched: ew, totalEpisodes: te, statusManual: pick !== 'auto' };
+    const ps = mediaType === 'tv' ? Number(form.elements.progSeason.value) || null : null;
+    const pe = mediaType === 'tv' ? Number(form.elements.progEpisode.value) || null : null;
+    const cur = editingId ? Store.get(editingId) : null;
+    const keepTitle = cur && cur.progress && cur.progress.season === ps && cur.progress.episode === pe ? cur.progress.episodeTitle : '';
+    const f = { episodesWatched: ew, totalEpisodes: te, statusManual: pick !== 'auto',
+      progress: ps || pe ? { season: ps || 1, episode: pe, episodeTitle: keepTitle } : null };
     if (pick !== 'auto') f.status = pick;
-    else f.status = mediaType === 'movie' ? 'finished' : (ew && te ? (ew >= te ? 'finished' : 'watching') : '');
+    else if (mediaType === 'movie') f.status = 'finished';
+    else f.status = Store.autoStatus({ mediaType, episodesWatched: ew, totalEpisodes: te, progress: f.progress, seasons: cur ? cur.seasons : [] }) || '';
     return f;
   }
 
@@ -392,8 +432,8 @@
     if (!Store.local().gasUrl) return;
     if (epBusy) { epAgain = true; return; }
     migrateEpisodes();
-    const tried = new Set(Store.local().epTried || []);
-    const todo = Store.all().filter(e => e.mediaType === 'tv' && e.tmdbId && !e.totalEpisodes && !tried.has(e.id));
+    const tried = new Set(Store.local().epTried2 || []);
+    const todo = Store.all().filter(e => e.mediaType === 'tv' && e.tmdbId && (!e.totalEpisodes || !e.seasons.some(s => s.total)) && !tried.has(e.id));
     if (!todo.length) return;
     epBusy = true;
     try {
@@ -406,14 +446,15 @@
         chunk.forEach(e => tried.add(e.id));
         for (const e of chunk) {
           const r = byId.get(e.tmdbId), cur = Store.get(e.id);
-          if (!r || !cur || cur.totalEpisodes) continue;
-          const next = { ...cur, totalEpisodes: r.totalEpisodes };
-          const st = Store.autoStatus(next);
-          Store.save({ id: e.id, totalEpisodes: r.totalEpisodes, ...(st ? { status: st } : {}) });
+          if (!r || !cur) continue;
+          const patch = { totalEpisodes: r.totalEpisodes,
+            seasons: Store.mergeSeasons(cur.seasons, (r.seasonList || []).map(s => ({ n: s.n, total: s.total }))) };
+          const st = Store.autoStatus({ ...cur, ...patch });
+          Store.save({ id: e.id, ...patch, ...(st ? { status: st } : {}) });
         }
       }
     } finally {
-      Store.setLocal({ epTried: [...tried] });
+      Store.setLocal({ epTried2: [...tried] });
       epBusy = false;
       if (epAgain) { epAgain = false; backfillEpisodes(); }
     }

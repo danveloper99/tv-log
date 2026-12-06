@@ -15,6 +15,8 @@
 //   status      'finished' 看完了 | 'watching' 還沒看完 | '' 不確定（電影預設 finished）
 //   statusManual     true = 使用者手動設定的，不要自動覆蓋
 //   timesWatched     看過幾次（預設 1，重看就加）
+//   seasons     [{ n: 季數, watched: 看過幾集或 null, total: TMDB 這季總集數或 null }]
+//   progress    { season, episode, episodeTitle } 看到哪裡（最後看的那集）或 null
 //   createdAt / updatedAt  ISO 時間；deleted: true 代表已刪除（保留以便同步）
 // 合併規則：同一 id 以 updatedAt 較新者為準。
 const Store = (() => {
@@ -48,6 +50,8 @@ const Store = (() => {
       rating: Math.max(0, Math.min(5, Number(e.rating) || 0)),
       genres: Array.isArray(e.genres) ? e.genres : [],
       note: e.note || '', posterPath: e.posterPath || null,
+      seasons: Array.isArray(e.seasons) ? e.seasons.filter(s => s && s.n > 0).map(s => ({ n: +s.n, watched: s.watched > 0 ? +s.watched : null, total: s.total > 0 ? +s.total : null })).sort((a, b) => a.n - b.n) : [],
+      progress: e.progress && (e.progress.season || e.progress.episode) ? { season: +e.progress.season || null, episode: +e.progress.episode || null, episodeTitle: String(e.progress.episodeTitle || '') } : null,
       timesWatched: e.timesWatched > 1 ? Math.floor(Number(e.timesWatched)) : 1,
       episodesWatched: e.episodesWatched > 0 ? Number(e.episodesWatched) : null,
       totalEpisodes: e.totalEpisodes > 0 ? Number(e.totalEpisodes) : null,
@@ -133,9 +137,25 @@ const Store = (() => {
     },
     // 全部標記為刪除（保留刪除標記，同步後其他裝置和試算表也會一起刪掉，不會被同步回來）
     // 依集數自動判斷看完了沒（使用者手動設定過的不動）
+    // 看完 = 看到最後一季的最後一集，或看過的集數 >= 總集數
     autoStatus(e) {
-      if (e.statusManual || e.mediaType !== 'tv' || !e.episodesWatched || !e.totalEpisodes) return null;
+      if (e.statusManual || e.mediaType !== 'tv') return null;
+      const seasons = (e.seasons || []).filter(s => s.total);
+      const lastS = seasons[seasons.length - 1], p = e.progress;
+      if (lastS && p && p.season === lastS.n && p.episode && p.episode >= lastS.total) return 'finished';
+      if (!e.episodesWatched || !e.totalEpisodes) return p && lastS ? 'watching' : null;
       return e.episodesWatched >= e.totalEpisodes ? 'finished' : 'watching';
+    },
+    // 合併兩份季資料：看過的集數取較大，總集數有就用
+    mergeSeasons(a, b) {
+      const m = new Map();
+      for (const s of [...(a || []), ...(b || [])]) {
+        const c = m.get(s.n) || { n: s.n, watched: null, total: null };
+        if (s.watched && (!c.watched || s.watched > c.watched)) c.watched = s.watched;
+        if (s.total) c.total = s.total;
+        m.set(s.n, c);
+      }
+      return [...m.values()].sort((x, y) => x.n - y.n);
     },
     removeAll() {
       const t = now(); let n = 0;

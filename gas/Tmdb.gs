@@ -6,7 +6,8 @@
  *   tmdbGenres_(mediaType)     'movie' | 'tv' → { id: '中文類型名' }
  *   action_tmdbSearch(req)     前端：{ action: 'tmdbSearch', token, query }
  *   action_tmdbDetails(req)    前端：{ action: 'tmdbDetails', token, items: [{ tmdbId, mediaType }] }（最多 25 筆）
- *                              回 { ok, results: [{ tmdbId, mediaType, totalEpisodes, seasons, inProduction }] }
+ *                              回 { ok, results: [{ tmdbId, mediaType, totalEpisodes, seasons, inProduction,
+ *                                    seasonList: [{ n, total, name }] }] }（不含第 0 季特別篇）
  *
  * 沒設定 key 時，action 會回 { ok:false, error:'NO_TMDB_KEY' }。
  */
@@ -86,7 +87,9 @@ function action_tmdbDetails(req) {
       try {
         const d = tmdbGet_('/tv/' + Number(i.tmdbId));
         return { tmdbId: Number(i.tmdbId), mediaType: 'tv', totalEpisodes: d.number_of_episodes || null,
-          seasons: d.number_of_seasons || null, inProduction: !!d.in_production };
+          seasons: d.number_of_seasons || null, inProduction: !!d.in_production,
+          seasonList: (d.seasons || []).filter(s => s.season_number > 0 && s.episode_count > 0)
+            .map(s => ({ n: s.season_number, total: s.episode_count, name: s.name || '' })) };
       } catch (err) {
         if (String(err.message) === 'NO_TMDB_KEY') throw err;
         return { tmdbId: Number(i.tmdbId), mediaType: 'tv', error: String(err.message || err) };

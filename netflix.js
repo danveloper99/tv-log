@@ -54,6 +54,22 @@ const Netflix = (() => {
   //  其他（例如只出現一次的「沙丘：第二部」）→ 電影
   const EP = /(第\s*[\d一二三四五六七八九十百]+\s*[季集章話]|季|集數|限定影集|迷你影集|Season|Series|Episode|Chapter|Part\s*\d|Volume|Vol\.|Book\s*\d|Limited|Collection|シーズン|시즌)/i;
   const SEP = /\s*[:：]\s*/;
+  // 季、集編號：「第 2 季」「Season 2」「第 3 集」「Episode 3」「(Episode 3)」；限定影集算第 1 季
+  const ZH_NUM = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  const toNum = s => /^\d+$/.test(s) ? +s : (s.length === 1 ? ZH_NUM[s] : s.startsWith('十') ? 10 + (ZH_NUM[s[1]] || 0) : (ZH_NUM[s[0]] || 0) * 10 + (ZH_NUM[s[2]] || 0)) || null;
+  function seasonEpisode(raw) {
+    const parts = raw.split(SEP).slice(1);
+    let season = null, episode = null, episodeTitle = '';
+    for (const p of parts) {
+      let m;
+      if (season == null && (m = p.match(/第\s*([\d一二三四五六七八九十]+)\s*季|Season\s*(\d+)|シーズン\s*(\d+)|시즌\s*(\d+)/i))) season = toNum(m[1] || m[2] || m[3] || m[4]);
+      else if (season == null && /限定影集|迷你影集|Limited Series|Miniseries/i.test(p)) season = 1;
+      if ((m = p.match(/第\s*([\d一二三四五六七八九十]+)\s*[集話章]|Episode\s*(\d+)|Chapter\s*(\d+)/i))) { episode = toNum(m[1] || m[2] || m[3]); }
+    }
+    const last = parts[parts.length - 1] || '';
+    if (!/^(第\s*[\d一二三四五六七八九十]+\s*[集話季]|Season\s*\d+|Episode\s*\d+)$/i.test(last)) episodeTitle = last.replace(/\s*[（(](Episode|第)\s*\d+\s*[集)）]?\)?$/i, '').trim();
+    return { season, episode, episodeTitle };
+  }
   const partsOf = t => t.split(SEP).map(s => s.trim()).filter(Boolean);
   function splitTitle(t, prefixCount) {
     const parts = partsOf(t);
@@ -102,7 +118,13 @@ const Netflix = (() => {
       const { title, mediaType } = splitTitle(raw, prefixCount);
       const date = parseDate(r[iDate], dayFirst);
       const key = profile + '\u0000' + title.toLowerCase();
-      const g = groups.get(key) || { title, mediaType, watchedAt: '', first: '', count: 0, profile, episodes: new Set() };
+      const g = groups.get(key) || { title, mediaType, watchedAt: '', first: '', count: 0, profile, episodes: new Set(), bySeason: new Map(), last: null };
+      if (!g.episodes.has(raw) && mediaType === 'tv') {
+        const se = seasonEpisode(raw), n = se.season || 1;
+        g.bySeason.set(n, (g.bySeason.get(n) || 0) + 1);
+        // 最後看的那集：日期最新的；同一天取檔案裡較前面的（Netflix 由新到舊排）
+        if (!g.last || (date && date > g.last.date)) g.last = { date, season: n, episode: se.episode, episodeTitle: se.episodeTitle };
+      }
       g.episodes.add(raw);
       g.count = g.episodes.size;
       if (mediaType === 'tv') g.mediaType = 'tv';
@@ -111,6 +133,10 @@ const Netflix = (() => {
       groups.set(key, g);
     }
     const items = [...groups.values()].sort((a, b) => b.watchedAt.localeCompare(a.watchedAt));
+    items.forEach(g => {
+      g.seasons = [...g.bySeason].sort((a, b) => a[0] - b[0]).map(([n, watched]) => ({ n, watched, total: null }));
+      g.progress = g.last ? { season: g.last.season, episode: g.last.episode, episodeTitle: g.last.episodeTitle } : null;
+    });
     return { profiles: [...profiles], items };
   }
 
@@ -170,7 +196,7 @@ const Netflix = (() => {
       i.dup = have.has(i.title.toLowerCase()); i.strays = straysOf(i);
       // 已經記過的劇：如果這次集數比較多或日期比較新，就更新集數（重匯可以跟上追劇進度）
       const ex = i.dup ? byTitle.get(i.title.toLowerCase()) : null;
-      i.update = ex && i.mediaType === 'tv' && (i.count > (ex.episodesWatched || 0) || i.watchedAt > ex.watchedAt) ? ex : null;
+      i.update = ex && i.mediaType === 'tv' && (i.count > (ex.episodesWatched || 0) || i.watchedAt > ex.watchedAt || !ex.progress) ? ex : null;
       if (i.checked == null) i.checked = !i.dup || !!i.update;
     });
     const fix = items.filter(i => i.checked && i.strays.length).reduce((a, i) => a + i.strays.length, 0);
@@ -205,6 +231,7 @@ const Netflix = (() => {
       const userNotes = (cur.note || '').split('\n').filter(n => n && !n.startsWith('Netflix 匯入'));
       const ew = Math.max(i.count, cur.episodesWatched || 0);
       const patch = { id: cur.id, episodesWatched: ew, watchedAt: i.watchedAt > cur.watchedAt ? i.watchedAt : cur.watchedAt,
+        seasons: Store.mergeSeasons(cur.seasons, i.seasons), progress: i.progress || cur.progress,
         note: [noteOf(i), ...userNotes].filter(Boolean).join('\n') };
       const st = Store.autoStatus({ ...cur, ...patch });
       if (st) patch.status = st;
@@ -216,6 +243,7 @@ const Netflix = (() => {
       return {
         title: i.title, mediaType: i.mediaType, watchedAt: i.watchedAt, platform: 'Netflix',
         episodesWatched: i.mediaType === 'tv' ? i.count : null,
+        seasons: i.mediaType === 'tv' ? i.seasons : [], progress: i.mediaType === 'tv' ? i.progress : null,
         rating: Math.max(0, ...old.map(e => e.rating || 0)), genres: [],
         note: [noteOf(i), ...userNotes].filter(Boolean).join('\n'),
       };
@@ -228,5 +256,5 @@ const Netflix = (() => {
 
   function open() { ensureDialog(); state = null; dlg.querySelector('#nfBody').innerHTML = ''; dlg.querySelector('#nfGo').disabled = true; dlg.showModal(); }
 
-  return { parse, parseCSV, parseDate, splitTitle, open };
+  return { parse, parseCSV, parseDate, splitTitle, seasonEpisode, open };
 })();

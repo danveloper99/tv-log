@@ -62,6 +62,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .seen .seen-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .seen button { border: 1px solid #8a7640; background: #4d4430; color: #fff; border-radius: 8px; padding: 8px 12px; min-height: 40px; }
 .seen button.go { background: var(--accent); border-color: var(--accent); }
+.seasons { border: 1px solid var(--line); border-radius: 10px; margin: -4px 0 12px; overflow: hidden; }
+.srow { display: grid; grid-template-columns: 5em 1fr auto; gap: 8px; padding: 8px 12px; font-size: 14px; border-bottom: 1px solid var(--line); }
+.srow:last-child { border-bottom: 0; }
+.srow.done .mark { color: #8fe0b2; }
+.srow.here { background: #3e3828; }
+.srow.here .mark { color: #ffd98a; }
 .stag.times { background: #3c4a6e; color: #c5d4ff; }
 .times-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 14px; color: var(--muted); }
 .stepper { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
