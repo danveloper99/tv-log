@@ -124,7 +124,12 @@ function action_recommend(req) {
     .filter(e => e.tmdbId && SEED_WEIGHT[Number(e.rating) || 0] > 0)
     .map(e => {
       const days = e.watchedAt ? Math.max(0, (today - new Date(e.watchedAt).getTime()) / 864e5) : 365;
-      const w = SEED_WEIGHT[Number(e.rating) || 0] * Math.pow(0.5, days / REC_HALF_LIFE_DAYS);
+      let base = SEED_WEIGHT[Number(e.rating) || 0];
+      // 沒打星又還沒看完：看得越少越弱（看不到一半可能是棄劇）
+      if (!Number(e.rating) && e.status === 'watching' && e.totalEpisodes) {
+        base *= Math.min(1, 0.4 + (Number(e.episodesWatched) || 0) / e.totalEpisodes);
+      }
+      const w = base * Math.pow(0.5, days / REC_HALF_LIFE_DAYS);
       return { e: e, w: Math.max(w, 0.08) };
     })
     .sort((a, b) => b.w - a.w)
