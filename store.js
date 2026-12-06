@@ -111,6 +111,12 @@ const Store = (() => {
       else { e = normalize({ ...data, id: uid(), createdAt: t, updatedAt: t }); entries.push(e); }
       persist(); scheduleSync(); return e;
     },
+    // 一次新增多筆（匯入用），只存一次、同步一次
+    saveMany(list) {
+      const t = now();
+      const out = list.map(d => normalize({ ...d, id: uid(), createdAt: t, updatedAt: t }));
+      entries.push(...out); persist(); scheduleSync(); return out;
+    },
     remove(id) {
       const e = entries.find(x => x.id === id);
       if (e) { e.deleted = true; e.updatedAt = now(); persist(); scheduleSync(); }

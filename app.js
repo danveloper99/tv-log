@@ -266,22 +266,25 @@
 
   // ---------- 幫沒有海報的舊紀錄補海報 ----------
   // 用片名查 TMDB，取第一個同類型（劇／電影）的結果。每筆只試一次，存在這台裝置。
-  let backfilling = false;
+  let backfilling = false, again = false;
   async function backfillPosters() {
-    if (backfilling || !Store.local().gasUrl) return;
+    if (!Store.local().gasUrl) return;
+    if (backfilling) { again = true; return; }
     const tried = new Set(Store.local().posterTried || []);
     const todo = Store.all().filter(e => !e.posterPath && !e.tmdbId && !tried.has(e.id));
     if (!todo.length) return;
     backfilling = true;
     try {
-      for (const e of todo.slice(0, 20)) {
+      for (const e of todo) {
         tried.add(e.id);
         try {
           const { results } = await Store.api('tmdbSearch', { query: e.title });
-          const r = results.find(x => x.mediaType === e.mediaType && x.posterPath);
+          // 先找同類型的；找不到時，片名完全一樣的也算（並修正劇／電影）
+          const r = results.find(x => x.mediaType === e.mediaType && x.posterPath) ||
+            results.find(x => x.posterPath && x.title === e.title);
           const cur = Store.get(e.id);
           if (r && cur && !cur.posterPath) {
-            Store.save({ id: e.id, tmdbId: r.tmdbId, posterPath: r.posterPath, genres: cur.genres.length ? cur.genres : r.genres });
+            Store.save({ id: e.id, tmdbId: r.tmdbId, mediaType: r.mediaType, posterPath: r.posterPath, genres: cur.genres.length ? cur.genres : r.genres });
           }
         } catch (err) {
           if (err.message === 'NO_TMDB_KEY') break;
@@ -290,8 +293,12 @@
     } finally {
       Store.setLocal({ posterTried: [...tried] });
       backfilling = false;
+      if (again) { again = false; backfillPosters(); }
     }
   }
+
+  $('#netflixBtn').onclick = () => { $('#menu').close(); Netflix.open(); };
+  window.TVLog = { toast, backfillPosters };
 
   // ---------- start ----------
   Store.onChange(render);

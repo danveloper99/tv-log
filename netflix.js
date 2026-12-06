@@ -1,0 +1,178 @@
+// 匯入 Netflix 觀看紀錄。支援兩種 CSV：
+// 1) 帳號 → 個人檔案 → 觀看紀錄 → 「全部下載」：NetflixViewingHistory.csv，欄位 Title, Date
+// 2) 帳號 → 「取得我的資訊」完整資料：CONTENT_INTERACTION/ViewingActivity.csv，
+//    欄位 Profile Name, Start Time, Duration, Attributes, Title, Supplemental Video Type, …
+// 同一部劇的各集合併成一筆（日期用最後看的那天），已經有的片名會跳過。
+const Netflix = (() => {
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function parseCSV(text) {
+    text = text.replace(/^﻿/, '');
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+        else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(r => r.some(x => x.trim()));
+  }
+
+  const pad = n => String(n).padStart(2, '0');
+  // 'YYYY/M/D'、'YYYY-MM-DD hh:mm:ss'（UTC）、'M/D/YY'、'D/M/YY'、'D.M.YY'
+  function parseDate(s, dayFirst) {
+    s = String(s || '').trim();
+    let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
+    if (m) {
+      if (m[4] != null) { // 完整資料版是 UTC，轉成本地日期
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      }
+      return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+    }
+    m = s.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})$/);
+    if (m) {
+      let a = +m[1], b = +m[2], y = +m[3];
+      if (y < 100) y += 2000;
+      const [mo, d] = dayFirst ? [b, a] : [a, b];
+      return `${y}-${pad(mo)}-${pad(d)}`;
+    }
+    return '';
+  }
+
+  // Netflix 用半形「: 」分隔：「想見你: 第 1 季: 第 3 集」→ 想見你（劇）；「沙丘：第二部」（全形冒號）→ 電影
+  const EP = /(第\s*[\d一二三四五六七八九十百]+\s*[季集部章話]|季|集數|限定影集|迷你影集|Season|Series|Episode|Chapter|Part\s*\d|Volume|Vol\.|Book\s*\d|Limited|Collection|シーズン|시즌)/i;
+  function splitTitle(t) {
+    const parts = t.split(/:\s+/).map(s => s.trim()).filter(Boolean);
+    if (parts.length >= 2 && parts.slice(1).some(p => EP.test(p))) return { title: parts[0], mediaType: 'tv' };
+    if (parts.length >= 3) return { title: parts[0], mediaType: 'tv' };
+    return { title: t.trim(), mediaType: 'movie' };
+  }
+
+  // 回傳 { profiles: [...], items: [{title, mediaType, watchedAt, first, count, profile}] }
+  function parse(text) {
+    const rows = parseCSV(text);
+    if (!rows.length) throw new Error('檔案是空的');
+    const head = rows[0].map(h => h.trim().toLowerCase());
+    const iTitle = head.indexOf('title');
+    if (iTitle < 0) throw new Error('看不懂這個檔案，要用 Netflix 下載的觀看紀錄 CSV');
+    const iDate = head.indexOf('date') >= 0 ? head.indexOf('date') : head.indexOf('start time');
+    const iProfile = head.indexOf('profile name');
+    const iSupp = head.indexOf('supplemental video type');
+    const iDur = head.indexOf('duration');
+    const body = rows.slice(1);
+    // 判斷日期是月/日還是日/月：只要有一個前段 > 12 就是日在前
+    const dayFirst = iDate >= 0 && body.some(r => { const m = String(r[iDate]).match(/^(\d{1,2})[/.]/); return m && +m[1] > 12; });
+
+    const groups = new Map(), profiles = new Set();
+    for (const r of body) {
+      const raw = (r[iTitle] || '').trim();
+      if (!raw) continue;
+      if (iSupp >= 0 && (r[iSupp] || '').trim()) continue; // 預告片、花絮
+      if (iDur >= 0) { const d = (r[iDur] || '').split(':').map(Number); if (d.length === 3 && d[0] * 3600 + d[1] * 60 + d[2] < 120) continue; } // 看不到 2 分鐘的不算
+      const profile = iProfile >= 0 ? (r[iProfile] || '').trim() : '';
+      if (profile) profiles.add(profile);
+      const { title, mediaType } = splitTitle(raw);
+      const date = parseDate(r[iDate]);
+      const key = profile + '\u0000' + title.toLowerCase();
+      const g = groups.get(key) || { title, mediaType, watchedAt: '', first: '', count: 0, profile, episodes: new Set() };
+      g.episodes.add(raw);
+      g.count = g.episodes.size;
+      if (mediaType === 'tv') g.mediaType = 'tv';
+      if (date && date > g.watchedAt) g.watchedAt = date;
+      if (date && (!g.first || date < g.first)) g.first = date;
+      groups.set(key, g);
+    }
+    const items = [...groups.values()].sort((a, b) => b.watchedAt.localeCompare(a.watchedAt));
+    return { profiles: [...profiles], items };
+  }
+
+  // ---------- 介面 ----------
+  let dlg, state;
+  function ensureDialog() {
+    if (dlg) return;
+    const css = document.createElement('style');
+    css.textContent = `
+      #nfDialog .nf-list { max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; }
+      #nfDialog .nf-row { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 15px; color: var(--text); margin: 0; }
+      #nfDialog .nf-row:last-child { border-bottom: 0; }
+      #nfDialog .nf-row input { width: 20px; height: 20px; flex: none; margin: 0; }
+      #nfDialog .nf-row .sub { color: var(--muted); font-size: 13px; }
+      #nfDialog .nf-row.dup { opacity: .5; }
+      #nfDialog .nf-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      #nfDialog .nf-bar select { width: auto; }
+      #nfDialog .linkish { background: none; border: 0; color: var(--accent); padding: 4px 0; }`;
+    document.head.appendChild(css);
+    dlg = document.createElement('dialog');
+    dlg.id = 'nfDialog';
+    dlg.innerHTML = `
+      <h2>匯入 Netflix 觀看紀錄</h2>
+      <p class="muted small">在電腦版 Netflix：帳戶 → 個人檔案 → 觀看紀錄 → 頁面最下方「全部下載」，會得到 NetflixViewingHistory.csv，選那個檔案就好。</p>
+      <label class="wide file-btn">選擇 CSV 檔<input id="nfFile" type="file" accept=".csv,text/csv" hidden></label>
+      <div id="nfBody"></div>
+      <div class="actions">
+        <span class="spacer"></span>
+        <button type="button" id="nfCancel">取消</button>
+        <button type="button" id="nfGo" class="primary" disabled>匯入</button>
+      </div>`;
+    document.body.appendChild(dlg);
+    dlg.querySelector('#nfCancel').onclick = () => dlg.close();
+    dlg.querySelector('#nfFile').addEventListener('change', async ev => {
+      const f = ev.target.files[0]; ev.target.value = '';
+      if (!f) return;
+      try { state = parse(await f.text()); state.profile = state.profiles[0] || ''; renderList(); }
+      catch (err) { dlg.querySelector('#nfBody').innerHTML = `<p class="muted">${esc(err.message)}</p>`; dlg.querySelector('#nfGo').disabled = true; }
+    });
+    dlg.querySelector('#nfGo').onclick = doImport;
+  }
+
+  const existingTitles = () => new Set(Store.all().map(e => e.title.trim().toLowerCase()));
+
+  function renderList() {
+    const have = existingTitles();
+    const items = state.items.filter(i => !state.profile || i.profile === state.profile);
+    items.forEach(i => { i.dup = have.has(i.title.toLowerCase()); if (i.checked == null) i.checked = !i.dup; });
+    state.view = items;
+    const n = items.filter(i => i.checked).length;
+    dlg.querySelector('#nfBody').innerHTML = `
+      <div class="nf-bar">
+        ${state.profiles.length > 1 ? `<select id="nfProfile" aria-label="個人檔案">${state.profiles.map(p => `<option ${p === state.profile ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
+        <span class="muted small">找到 ${items.length} 部，已選 ${n} 部${items.some(i => i.dup) ? '（灰色的是已經記過的）' : ''}</span>
+        <button type="button" class="linkish" id="nfAll">全選</button><button type="button" class="linkish" id="nfNone">全不選</button>
+      </div>
+      <div class="nf-list">${items.map((i, k) => `
+        <label class="nf-row${i.dup ? ' dup' : ''}"><input type="checkbox" data-k="${k}" ${i.checked ? 'checked' : ''}>
+          <span><div>${esc(i.title)}</div><div class="sub">${i.mediaType === 'tv' ? `電視劇 · ${i.count} 集` : '電影'} · ${esc(i.watchedAt || '日期不明')}</div></span>
+        </label>`).join('')}</div>
+      <p class="muted small">匯入後評分是空的，可以之後再補；海報和類型會自動去 TMDB 找。</p>`;
+    dlg.querySelector('#nfGo').disabled = !n;
+    dlg.querySelector('#nfGo').textContent = n ? `匯入 ${n} 部` : '匯入';
+    const sel = dlg.querySelector('#nfProfile');
+    if (sel) sel.onchange = () => { state.profile = sel.value; renderList(); };
+    dlg.querySelectorAll('.nf-list input').forEach(cb => cb.onchange = () => { state.view[+cb.dataset.k].checked = cb.checked; renderList(); });
+    dlg.querySelector('#nfAll').onclick = () => { state.view.forEach(i => i.checked = true); renderList(); };
+    dlg.querySelector('#nfNone').onclick = () => { state.view.forEach(i => i.checked = false); renderList(); };
+  }
+
+  function doImport() {
+    const pick = state.view.filter(i => i.checked);
+    const list = pick.map(i => ({
+      title: i.title, mediaType: i.mediaType, watchedAt: i.watchedAt, platform: 'Netflix', rating: 0, genres: [],
+      note: i.mediaType === 'tv' && i.count > 1 ? `Netflix 匯入：看了 ${i.count} 集（${i.first} ～ ${i.watchedAt}）` : '',
+    }));
+    Store.saveMany(list);
+    dlg.close();
+    if (window.TVLog) { TVLog.toast(`已匯入 ${list.length} 部，正在找海報和類型…`); TVLog.backfillPosters(); }
+  }
+
+  function open() { ensureDialog(); state = null; dlg.querySelector('#nfBody').innerHTML = ''; dlg.querySelector('#nfGo').disabled = true; dlg.showModal(); }
+
+  return { parse, parseCSV, parseDate, splitTitle, open };
+})();

@@ -7,9 +7,10 @@
  *   action_recMark(req)    { action:'recMark', tmdbId, mediaType, kind:'want'|'skip'|'clear', title? }
  *
  * 做法：
- *   1. 種子 = 你打 4 星以上的作品，越近看的權重越高（半年減半）。
+ *   1. 種子 = 你看過的作品：5 星權重 2、4 星 1、沒打星 0.5、3 星 0.2，1–2 星不當種子；
+ *      越近看的權重越高（半年減半）。
  *   2. 每部種子向 TMDB 要 recommendations，合併成候選；排除看過、想看、略過的。
- *   3. 類型口味 = 各類型平均評分減 3（3 星中性），樣本少的往 0 收斂。
+ *   3. 類型口味 = 常看程度（這類佔你紀錄的比例）+ 評分口味（有打星的平均減 3，樣本少往 0 收斂）。
  *   4. 分數 = 種子支持度 + 類型口味 + TMDB 評分小幅加成 + 你常用平台上有得看的加成。
  *   5. 紀錄太少時，用口味最好的類型找熱門作品補足。
  */
@@ -17,6 +18,7 @@ const REC_REGION = 'TW';
 const REC_MAX_SEEDS = 12;
 const REC_HALF_LIFE_DAYS = 180;
 const REC_MIN_VOTES = 50;
+const SEED_WEIGHT = { 0: 0.5, 1: 0, 2: 0, 3: 0.2, 4: 1, 5: 2 }; // 0 = 沒打星
 
 function recMarksSheet_() {
   return sheet_('recmarks', ['key', 'kind', 'title', 'at', 'json']);
@@ -87,8 +89,9 @@ function action_recommend(req) {
     if (e.title) seenTitles[String(e.title).trim()] = true;
   });
 
-  // 類型口味：平均(評分-3)，樣本少往 0 收斂
-  const tasteSum = {}, tasteCnt = {};
+  // 類型口味 = 常看程度 + 評分口味
+  const tasteSum = {}, tasteCnt = {}, watchCnt = {};
+  entries.forEach(e => (e.genres || []).forEach(g => { watchCnt[g] = (watchCnt[g] || 0) + 1; }));
   entries.forEach(e => {
     const r = Number(e.rating) || 0;
     if (!r) return;
@@ -98,7 +101,14 @@ function action_recommend(req) {
     });
   });
   const taste = {};
-  Object.keys(tasteSum).forEach(g => { taste[g] = tasteSum[g] / (tasteCnt[g] + 1); });
+  const ratingTaste = {}, freq = {};
+  const total = entries.length || 1;
+  Object.keys(tasteSum).forEach(g => { ratingTaste[g] = tasteSum[g] / (tasteCnt[g] + 1); });
+  Object.keys(watchCnt).forEach(g => {
+    // 看過 1 部的類型不算「常看」；比例 50% 以上約加 1 分
+    freq[g] = watchCnt[g] >= 2 ? Math.min(1, 2 * watchCnt[g] / total) : 0;
+    taste[g] = freq[g] + (ratingTaste[g] || 0);
+  });
 
   // 常用平台
   const platformCount = {};
@@ -111,11 +121,11 @@ function action_recommend(req) {
   // 種子
   const today = Date.now();
   const seeds = entries
-    .filter(e => e.tmdbId && Number(e.rating) >= 4)
+    .filter(e => e.tmdbId && SEED_WEIGHT[Number(e.rating) || 0] > 0)
     .map(e => {
       const days = e.watchedAt ? Math.max(0, (today - new Date(e.watchedAt).getTime()) / 864e5) : 365;
-      const w = (Number(e.rating) - 3) * Math.pow(0.5, days / REC_HALF_LIFE_DAYS);
-      return { e: e, w: Math.max(w, 0.15) };
+      const w = SEED_WEIGHT[Number(e.rating) || 0] * Math.pow(0.5, days / REC_HALF_LIFE_DAYS);
+      return { e: e, w: Math.max(w, 0.08) };
     })
     .sort((a, b) => b.w - a.w)
     .slice(0, REC_MAX_SEEDS);
@@ -202,10 +212,14 @@ function action_recommend(req) {
     c.seeds.sort((a, b) => b.w - a.w);
     const names = [];
     c.seeds.forEach(s => { if (names.indexOf(s.title) < 0) names.push(s.title); });
-    if (names.length === 1) reasons.push('因為你給《' + names[0] + '》' + c.seeds[0].rating + ' 星');
-    else if (names.length > 1) reasons.push('跟你喜歡的《' + names[0] + '》《' + names[1] + '》相似');
-    const liked = c.genres.filter(g => taste[g] > 0.3).sort((a, b) => taste[b] - taste[a]);
-    if (liked.length) reasons.push('你常給「' + liked[0] + '」類高分');
+    if (names.length === 1) reasons.push(c.seeds[0].rating >= 4
+      ? '因為你給《' + names[0] + '》' + c.seeds[0].rating + ' 星'
+      : '因為你看過《' + names[0] + '》');
+    else if (names.length > 1) reasons.push('跟你看過的《' + names[0] + '》《' + names[1] + '》相似');
+    const hiRated = c.genres.filter(g => (ratingTaste[g] || 0) > 0.3).sort((a, b) => ratingTaste[b] - ratingTaste[a]);
+    const often = c.genres.filter(g => freq[g] > 0).sort((a, b) => watchCnt[b] - watchCnt[a]);
+    if (hiRated.length) reasons.push('你常給「' + hiRated[0] + '」類高分');
+    else if (often.length) reasons.push('你常看「' + often[0] + '」類（看過 ' + watchCnt[often[0]] + ' 部）');
     if (c.myProvider) reasons.push(c.myProvider + ' 上就有');
     else if (c.providers.length) reasons.push('可在 ' + c.providers.slice(0, 2).join('、') + ' 看');
     if (!reasons.length) reasons.push('近期熱門、評價不錯');
