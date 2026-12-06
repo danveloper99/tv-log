@@ -102,7 +102,7 @@ function action_recommend(req) {
   });
   const taste = {};
   const ratingTaste = {}, freq = {};
-  const total = entries.length || 1;
+  const total = entries.filter(e => (e.genres || []).length).length || 1; // 只算有類型的紀錄
   Object.keys(tasteSum).forEach(g => { ratingTaste[g] = tasteSum[g] / (tasteCnt[g] + 1); });
   Object.keys(watchCnt).forEach(g => {
     // 看過 1 部的類型不算「常看」；比例 50% 以上約加 1 分
