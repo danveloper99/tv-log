@@ -129,6 +129,9 @@ function action_recommend(req) {
       if (!Number(e.rating) && e.status === 'watching' && e.totalEpisodes) {
         base *= Math.min(1, 0.4 + (Number(e.episodesWatched) || 0) / e.totalEpisodes);
       }
+      // 重看過 = 強訊號：至少當 4 星，每多看一次 +50%，最多 2.5 倍
+      const times = Math.max(1, Number(e.timesWatched) || 1);
+      if (times > 1 && base > 0) base = Math.max(base, 1) * Math.min(2.5, 1 + 0.5 * (times - 1));
       const w = base * Math.pow(0.5, days / REC_HALF_LIFE_DAYS);
       return { e: e, w: Math.max(w, 0.08) };
     })
@@ -167,7 +170,7 @@ function action_recommend(req) {
     try { data = tmdbGet_('/' + mt + '/' + s.e.tmdbId + '/recommendations', { page: 1 }); }
     catch (err) { return; }
     (data.results || []).forEach((r, i) => {
-      addCand(r, mt, s.w * (1 - i / 40), { title: s.e.title, rating: Number(s.e.rating), w: s.w });
+      addCand(r, mt, s.w * (1 - i / 40), { title: s.e.title, rating: Number(s.e.rating), times: Number(s.e.timesWatched) || 1, w: s.w });
     });
   });
 
@@ -217,7 +220,8 @@ function action_recommend(req) {
     c.seeds.sort((a, b) => b.w - a.w);
     const names = [];
     c.seeds.forEach(s => { if (names.indexOf(s.title) < 0) names.push(s.title); });
-    if (names.length === 1) reasons.push(c.seeds[0].rating >= 4
+    if (names.length === 1 && c.seeds[0].times > 1) reasons.push('因為你重看過《' + names[0] + '》' + c.seeds[0].times + ' 次');
+    else if (names.length === 1) reasons.push(c.seeds[0].rating >= 4
       ? '因為你給《' + names[0] + '》' + c.seeds[0].rating + ' 星'
       : '因為你看過《' + names[0] + '》');
     else if (names.length > 1) reasons.push('跟你看過的《' + names[0] + '》《' + names[1] + '》相似');
