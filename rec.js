@@ -6,6 +6,20 @@
   const TYPE_LABEL = { tv: '電視劇', movie: '電影' };
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  // 各平台的搜尋網址（直接連到該平台搜這部片）；沒列到的平台改用 Google 搜「片名 平台」
+  const PROVIDER_SEARCH = [
+    [/netflix/i, q => 'https://www.netflix.com/search?q=' + q],
+    [/disney/i, q => 'https://www.disneyplus.com/search?q=' + q],
+    [/prime|amazon/i, q => 'https://www.primevideo.com/search/?phrase=' + q],
+    [/apple/i, q => 'https://tv.apple.com/search?term=' + q],
+    [/youtube/i, q => 'https://www.youtube.com/results?search_query=' + q],
+  ];
+  function providerUrl(name, title) {
+    const q = encodeURIComponent(title);
+    const hit = PROVIDER_SEARCH.find(([re]) => re.test(name));
+    return hit ? hit[1](q) : 'https://www.google.com/search?q=' + encodeURIComponent(title + ' ' + name);
+  }
+  const shortName = n => String(n).replace(/\s*(Standard with Ads|Basic with Ads|with Ads)$/i, '');
   const state = { type: '', tab: 'rec', items: [], wants: [], loading: false, error: '' };
 
   // ---------- 樣式 ----------
@@ -28,6 +42,9 @@
   .rec-card .btns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   .rec-card .btns button { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; }
   .rec-card .btns .want.on { border-color: var(--accent); color: var(--accent); }
+  .rec-card .go { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .rec-card .go a { border-radius: 999px; padding: 4px 12px; font-size: 14px; text-decoration: none; background: var(--accent); color: #fff; }
+  .rec-card .go a.where { background: none; border: 1px solid var(--line); color: var(--muted); }
   .rec-empty { color: var(--muted); text-align: center; padding: 40px 10px; }
   `;
   document.head.appendChild(css);
@@ -84,6 +101,10 @@
           <button data-act="seen">看過了</button>
           ${isWant ? '' : '<button data-act="skip">不感興趣</button>'}
         </div>
+        <div class="go">${(c.providers || []).slice(0, 3).map(p =>
+          `<a href="${esc(providerUrl(p, c.title))}" target="_blank" rel="noopener">▶ ${esc(shortName(p))}</a>`).join('')}
+          <a class="where" href="https://www.themoviedb.org/${c.mediaType}/${c.tmdbId}/watch?locale=TW" target="_blank" rel="noopener">${(c.providers || []).length ? '其他平台' : '哪裡看？'}</a>
+        </div>
       </div>
     </article>`;
   }
@@ -123,7 +144,7 @@
   }
 
   function slim(c) {
-    return { title: c.title, year: c.year, posterPath: c.posterPath, genres: c.genres, overview: c.overview, voteAverage: c.voteAverage, reasons: c.reasons };
+    return { title: c.title, year: c.year, posterPath: c.posterPath, genres: c.genres, overview: c.overview, voteAverage: c.voteAverage, reasons: c.reasons, providers: c.providers || [] };
   }
 
   async function mark(c, kind) {

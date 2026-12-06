@@ -206,7 +206,9 @@ function action_recommend(req) {
     try {
       const p = tmdbGet_('/' + c.mediaType + '/' + c.tmdbId + '/watch/providers', {});
       const tw = (p.results || {})[REC_REGION] || {};
-      c.providers = (tw.flatrate || []).map(x => x.provider_name);
+      // 訂閱制優先，再加免費／含廣告的平台（不含租借、購買）
+      c.providers = [].concat(tw.flatrate || [], tw.free || [], tw.ads || [])
+        .map(x => x.provider_name).filter((n, i, a) => a.indexOf(n) === i);
     } catch (err) {}
     c.myProvider = c.providers.find(pv => myPlatforms.some(mp => recSamePlatform_(mp, pv))) || '';
     if (c.myProvider) c.score += 0.3;
