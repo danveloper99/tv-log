@@ -47,12 +47,21 @@ const Netflix = (() => {
     return '';
   }
 
-  // Netflix 用半形「: 」分隔：「想見你: 第 1 季: 第 3 集」→ 想見你（劇）；「沙丘：第二部」（全形冒號）→ 電影
-  const EP = /(第\s*[\d一二三四五六七八九十百]+\s*[季集部章話]|季|集數|限定影集|迷你影集|Season|Series|Episode|Chapter|Part\s*\d|Volume|Vol\.|Book\s*\d|Limited|Collection|シーズン|시즌)/i;
-  function splitTitle(t) {
-    const parts = t.split(/:\s+/).map(s => s.trim()).filter(Boolean);
-    if (parts.length >= 2 && parts.slice(1).some(p => EP.test(p))) return { title: parts[0], mediaType: 'tv' };
-    if (parts.length >= 3) return { title: parts[0], mediaType: 'tv' };
+  // 判斷是不是影集的某一集：
+  //  1) 「想見你: 第 1 季: 第 3 集」有季／集字樣 → 想見你（劇）
+  //  2) 冒號分成 3 段以上 → 劇
+  //  3) 「青春共體: 每集不同的標題」：同一個冒號前綴出現 2 次以上（不同集名）→ 劇
+  //  其他（例如只出現一次的「沙丘：第二部」）→ 電影
+  const EP = /(第\s*[\d一二三四五六七八九十百]+\s*[季集章話]|季|集數|限定影集|迷你影集|Season|Series|Episode|Chapter|Part\s*\d|Volume|Vol\.|Book\s*\d|Limited|Collection|シーズン|시즌)/i;
+  const SEP = /\s*[:：]\s*/;
+  const partsOf = t => t.split(SEP).map(s => s.trim()).filter(Boolean);
+  function splitTitle(t, prefixCount) {
+    const parts = partsOf(t);
+    if (parts.length >= 2) {
+      if (parts.slice(1).some(p => EP.test(p))) return { title: parts[0], mediaType: 'tv' };
+      if (parts.length >= 3) return { title: parts[0], mediaType: 'tv' };
+      if (prefixCount && (prefixCount.get(parts[0].toLowerCase()) || 0) >= 2) return { title: parts[0], mediaType: 'tv' };
+    }
     return { title: t.trim(), mediaType: 'movie' };
   }
 
@@ -71,6 +80,17 @@ const Netflix = (() => {
     // 判斷日期是月/日還是日/月：只要有一個前段 > 12 就是日在前
     const dayFirst = iDate >= 0 && body.some(r => { const m = String(r[iDate]).match(/^(\d{1,2})[/.]/); return m && +m[1] > 12; });
 
+    // 先算每個冒號前綴有幾個不同的完整片名
+    const seen = new Map();
+    for (const r of body) {
+      const raw = (r[iTitle] || '').trim(), parts = partsOf(raw);
+      if (parts.length < 2) continue;
+      const k = parts[0].toLowerCase();
+      if (!seen.has(k)) seen.set(k, new Set());
+      seen.get(k).add(raw);
+    }
+    const prefixCount = new Map([...seen].map(([k, v]) => [k, v.size]));
+
     const groups = new Map(), profiles = new Set();
     for (const r of body) {
       const raw = (r[iTitle] || '').trim();
@@ -79,8 +99,8 @@ const Netflix = (() => {
       if (iDur >= 0) { const d = (r[iDur] || '').split(':').map(Number); if (d.length === 3 && d[0] * 3600 + d[1] * 60 + d[2] < 120) continue; } // 看不到 2 分鐘的不算
       const profile = iProfile >= 0 ? (r[iProfile] || '').trim() : '';
       if (profile) profiles.add(profile);
-      const { title, mediaType } = splitTitle(raw);
-      const date = parseDate(r[iDate]);
+      const { title, mediaType } = splitTitle(raw, prefixCount);
+      const date = parseDate(r[iDate], dayFirst);
       const key = profile + '\u0000' + title.toLowerCase();
       const g = groups.get(key) || { title, mediaType, watchedAt: '', first: '', count: 0, profile, episodes: new Set() };
       g.episodes.add(raw);
@@ -134,22 +154,30 @@ const Netflix = (() => {
   }
 
   const existingTitles = () => new Set(Store.all().map(e => e.title.trim().toLowerCase()));
+  // 之前匯入時被誤拆成很多筆的同一部劇（例如「青春共體: 某集標題」）
+  function straysOf(item) {
+    if (item.mediaType !== 'tv') return [];
+    const pre = item.title.toLowerCase();
+    return Store.all().filter(e => e.platform === 'Netflix' && e.title.toLowerCase() !== pre &&
+      e.title.toLowerCase().startsWith(pre) && /^\s*[:：]/.test(e.title.slice(item.title.length)));
+  }
 
   function renderList() {
     const have = existingTitles();
     const items = state.items.filter(i => !state.profile || i.profile === state.profile);
-    items.forEach(i => { i.dup = have.has(i.title.toLowerCase()); if (i.checked == null) i.checked = !i.dup; });
+    items.forEach(i => { i.dup = have.has(i.title.toLowerCase()); i.strays = straysOf(i); if (i.checked == null) i.checked = !i.dup; });
+    const fix = items.filter(i => i.checked && i.strays.length).reduce((a, i) => a + i.strays.length, 0);
     state.view = items;
     const n = items.filter(i => i.checked).length;
     dlg.querySelector('#nfBody').innerHTML = `
       <div class="nf-bar">
         ${state.profiles.length > 1 ? `<select id="nfProfile" aria-label="個人檔案">${state.profiles.map(p => `<option ${p === state.profile ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
-        <span class="muted small">找到 ${items.length} 部，已選 ${n} 部${items.some(i => i.dup) ? '（灰色的是已經記過的）' : ''}</span>
+        <span class="muted small">找到 ${items.length} 部，已選 ${n} 部${items.some(i => i.dup) ? '（灰色的是已經記過的）' : ''}${fix ? `。之前被拆開的 ${fix} 筆會合併回去` : ''}</span>
         <button type="button" class="linkish" id="nfAll">全選</button><button type="button" class="linkish" id="nfNone">全不選</button>
       </div>
       <div class="nf-list">${items.map((i, k) => `
         <label class="nf-row${i.dup ? ' dup' : ''}"><input type="checkbox" data-k="${k}" ${i.checked ? 'checked' : ''}>
-          <span><div>${esc(i.title)}</div><div class="sub">${i.mediaType === 'tv' ? `電視劇 · ${i.count} 集` : '電影'} · ${esc(i.watchedAt || '日期不明')}</div></span>
+          <span><div>${esc(i.title)}</div><div class="sub">${i.mediaType === 'tv' ? `電視劇 · ${i.count} 集` : '電影'} · ${esc(i.watchedAt || '日期不明')}${i.strays.length ? ` · 合併之前拆開的 ${i.strays.length} 筆` : ''}</div></span>
         </label>`).join('')}</div>
       <p class="muted small">匯入後評分是空的，可以之後再補；海報和類型會自動去 TMDB 找。</p>`;
     dlg.querySelector('#nfGo').disabled = !n;
@@ -163,10 +191,16 @@ const Netflix = (() => {
 
   function doImport() {
     const pick = state.view.filter(i => i.checked);
-    const list = pick.map(i => ({
-      title: i.title, mediaType: i.mediaType, watchedAt: i.watchedAt, platform: 'Netflix', rating: 0, genres: [],
-      note: i.mediaType === 'tv' && i.count > 1 ? `Netflix 匯入：看了 ${i.count} 集（${i.first} ～ ${i.watchedAt}）` : '',
-    }));
+    const list = pick.map(i => {
+      const old = i.strays || [];
+      const userNotes = old.map(e => e.note).filter(n => n && !n.startsWith('Netflix 匯入'));
+      return {
+        title: i.title, mediaType: i.mediaType, watchedAt: i.watchedAt, platform: 'Netflix',
+        rating: Math.max(0, ...old.map(e => e.rating || 0)), genres: [],
+        note: [i.mediaType === 'tv' && i.count > 1 ? `Netflix 匯入：看了 ${i.count} 集（${i.first} ～ ${i.watchedAt}）` : '', ...userNotes].filter(Boolean).join('\n'),
+      };
+    });
+    pick.forEach(i => (i.strays || []).forEach(e => Store.remove(e.id)));
     Store.saveMany(list);
     dlg.close();
     if (window.TVLog) { TVLog.toast(`已匯入 ${list.length} 部，正在找海報和類型…`); TVLog.backfillPosters(); }
