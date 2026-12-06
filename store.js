@@ -10,6 +10,10 @@
 //   genres      字串陣列（自己標的類型）
 //   note        心得
 //   posterPath  TMDB 海報路徑或 null
+//   episodesWatched  看過幾集（劇；Netflix 匯入會自動填）或 null
+//   totalEpisodes    TMDB 上的總集數（劇）或 null
+//   status      'finished' 看完了 | 'watching' 還沒看完 | '' 不確定（電影預設 finished）
+//   statusManual     true = 使用者手動設定的，不要自動覆蓋
 //   createdAt / updatedAt  ISO 時間；deleted: true 代表已刪除（保留以便同步）
 // 合併規則：同一 id 以 updatedAt 較新者為準。
 const Store = (() => {
@@ -43,6 +47,10 @@ const Store = (() => {
       rating: Math.max(0, Math.min(5, Number(e.rating) || 0)),
       genres: Array.isArray(e.genres) ? e.genres : [],
       note: e.note || '', posterPath: e.posterPath || null,
+      episodesWatched: e.episodesWatched > 0 ? Number(e.episodesWatched) : null,
+      totalEpisodes: e.totalEpisodes > 0 ? Number(e.totalEpisodes) : null,
+      status: ['finished', 'watching'].includes(e.status) ? e.status : (e.mediaType === 'movie' && !e.statusManual ? 'finished' : ''),
+      ...(e.statusManual ? { statusManual: true } : {}),
       createdAt: e.createdAt || e.updatedAt || now(), updatedAt: e.updatedAt || now(),
       ...(e.deleted ? { deleted: true } : {}),
     };
@@ -122,6 +130,11 @@ const Store = (() => {
       if (e) { e.deleted = true; e.updatedAt = now(); persist(); scheduleSync(); }
     },
     // 全部標記為刪除（保留刪除標記，同步後其他裝置和試算表也會一起刪掉，不會被同步回來）
+    // 依集數自動判斷看完了沒（使用者手動設定過的不動）
+    autoStatus(e) {
+      if (e.statusManual || e.mediaType !== 'tv' || !e.episodesWatched || !e.totalEpisodes) return null;
+      return e.episodesWatched >= e.totalEpisodes ? 'finished' : 'watching';
+    },
     removeAll() {
       const t = now(); let n = 0;
       entries.forEach(e => { if (!e.deleted) { e.deleted = true; e.updatedAt = t; n++; } });

@@ -196,6 +196,7 @@ const Netflix = (() => {
       const userNotes = old.map(e => e.note).filter(n => n && !n.startsWith('Netflix 匯入'));
       return {
         title: i.title, mediaType: i.mediaType, watchedAt: i.watchedAt, platform: 'Netflix',
+        episodesWatched: i.mediaType === 'tv' ? i.count : null,
         rating: Math.max(0, ...old.map(e => e.rating || 0)), genres: [],
         note: [i.mediaType === 'tv' && i.count > 1 ? `Netflix 匯入：看了 ${i.count} 集（${i.first} ～ ${i.watchedAt}）` : '', ...userNotes].filter(Boolean).join('\n'),
       };

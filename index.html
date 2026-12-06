@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#262a36">
 <title>追劇紀錄</title>
-<link rel="stylesheet" href="style.css?v=20261206d">
+<link rel="stylesheet" href="style.css?v=20261206e">
 </head>
 <body>
 <header class="top">
@@ -21,6 +21,7 @@
     <button data-type="" class="chip on">全部</button>
     <button data-type="tv" class="chip">電視劇</button>
     <button data-type="movie" class="chip">電影</button>
+    <button data-type="watching" class="chip">沒看完</button>
   </div>
   <select id="sort" aria-label="排序">
     <option value="date">最近看的</option>
@@ -47,6 +48,19 @@
     <div class="seg" role="radiogroup" aria-label="類型">
       <label><input type="radio" name="mediaType" value="tv" checked><span>電視劇</span></label>
       <label><input type="radio" name="mediaType" value="movie"><span>電影</span></label>
+    </div>
+    <div class="row tv-only" id="epRow">
+      <label>看了幾集
+        <input name="episodesWatched" type="number" min="0" inputmode="numeric" placeholder="例如 8">
+      </label>
+      <label>總集數 <small id="totalHint"></small>
+        <input name="totalEpisodes" type="number" min="0" inputmode="numeric" placeholder="會自動從 TMDB 帶入">
+      </label>
+    </div>
+    <div class="seg seg3" role="radiogroup" aria-label="看完了沒">
+      <label><input type="radio" name="status" value="auto" checked><span>自動判斷</span></label>
+      <label><input type="radio" name="status" value="finished"><span>看完了</span></label>
+      <label><input type="radio" name="status" value="watching"><span>還沒看完</span></label>
     </div>
     <div class="row">
       <label>觀看日期
@@ -118,9 +132,9 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="store.js?v=20261206d"></script>
-<script src="app.js?v=20261206d"></script>
-<script src="rec.js?v=20261206d"></script>
-<script src="netflix.js?v=20261206d"></script>
+<script src="store.js?v=20261206e"></script>
+<script src="app.js?v=20261206e"></script>
+<script src="rec.js?v=20261206e"></script>
+<script src="netflix.js?v=20261206e"></script>
 </body>
 </html>

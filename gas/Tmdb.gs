@@ -5,6 +5,8 @@
  *   tmdbGet_(path, params)     GET https://api.themoviedb.org/3{path}，預設 language=zh-TW，快取 6 小時，失敗 throw
  *   tmdbGenres_(mediaType)     'movie' | 'tv' → { id: '中文類型名' }
  *   action_tmdbSearch(req)     前端：{ action: 'tmdbSearch', token, query }
+ *   action_tmdbDetails(req)    前端：{ action: 'tmdbDetails', token, items: [{ tmdbId, mediaType }] }（最多 25 筆）
+ *                              回 { ok, results: [{ tmdbId, mediaType, totalEpisodes, seasons, inProduction }] }
  *
  * 沒設定 key 時，action 會回 { ok:false, error:'NO_TMDB_KEY' }。
  */
@@ -70,6 +72,26 @@ function action_tmdbSearch(req) {
         genres: (r.genre_ids || []).map(id => g[r.media_type][id]).filter(Boolean),
         overview: r.overview || '',
       }));
+    return { ok: true, results: results };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
+
+// 查劇的總集數（判斷看完了沒用）。電影不用查。
+function action_tmdbDetails(req) {
+  try {
+    const items = (req.items || []).filter(i => i && i.tmdbId && i.mediaType === 'tv').slice(0, 25);
+    const results = items.map(i => {
+      try {
+        const d = tmdbGet_('/tv/' + Number(i.tmdbId));
+        return { tmdbId: Number(i.tmdbId), mediaType: 'tv', totalEpisodes: d.number_of_episodes || null,
+          seasons: d.number_of_seasons || null, inProduction: !!d.in_production };
+      } catch (err) {
+        if (String(err.message) === 'NO_TMDB_KEY') throw err;
+        return { tmdbId: Number(i.tmdbId), mediaType: 'tv', error: String(err.message || err) };
+      }
+    });
     return { ok: true, results: results };
   } catch (err) {
     return { ok: false, error: String(err.message || err) };

@@ -22,6 +22,13 @@
     return `<span class="rstars" aria-label="${n} 星">${'★'.repeat(n)}<span class="off">${'★'.repeat(5 - n)}</span></span>`;
   }
 
+  function statusTag(e) {
+    const ep = e.episodesWatched ? (e.totalEpisodes ? `${e.episodesWatched}/${e.totalEpisodes} 集` : `看了 ${e.episodesWatched} 集`) : '';
+    if (e.status === 'finished') return `<span class="stag finished">看完了${e.mediaType === 'tv' && ep ? ' · ' + ep : ''}</span>`;
+    if (e.status === 'watching') return `<span class="stag watching">還沒看完${ep ? ' · ' + ep : ''}</span>`;
+    return ep ? `<span class="stag">${ep}</span>` : '';
+  }
+
   function coverHtml(e) {
     if (e.posterPath) return `<img class="poster" loading="lazy" alt="" src="${POSTER_LIST}${esc(e.posterPath)}">`;
     let h = 0; for (const ch of e.title) h = (h * 31 + ch.codePointAt(0)) % 360;
@@ -41,7 +48,7 @@
 
     // filter + sort
     const q = state.q.trim().toLowerCase();
-    let list = all.filter(e => (!state.type || e.mediaType === state.type) &&
+    let list = all.filter(e => (!state.type || (state.type === 'watching' ? e.status === 'watching' : e.mediaType === state.type)) &&
       (!q || [e.title, e.platform, e.note, ...(e.genres || [])].join(' ').toLowerCase().includes(q)));
     if (state.sort === 'rating') list.sort((a, b) => b.rating - a.rating || b.watchedAt.localeCompare(a.watchedAt));
     else if (state.sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hant'));
@@ -64,7 +71,7 @@
         ${coverHtml(e)}
         <span class="main">
           <div class="title"><span class="badge ${e.mediaType}">${TYPE_LABEL[e.mediaType]}</span>${esc(e.title)}</div>
-          <div class="meta">${stars(e.rating)} · ${esc(e.watchedAt)}${e.platform ? ' · ' + esc(e.platform) : ''}</div>
+          <div class="meta">${stars(e.rating)} · ${esc(e.watchedAt)}${e.platform ? ' · ' + esc(e.platform) : ''}${statusTag(e)}</div>
           ${e.genres && e.genres.length ? `<div class="tags">${e.genres.map(g => `<span class="tag">${esc(g)}</span>`).join('')}</div>` : ''}
           ${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}
         </span>
@@ -108,6 +115,10 @@
     form.elements.platform.value = e ? e.platform : '';
     form.elements.genres.value = e ? (e.genres || []).join(', ') : '';
     form.elements.note.value = e ? e.note : '';
+    form.elements.episodesWatched.value = e && e.episodesWatched ? e.episodesWatched : '';
+    form.elements.totalEpisodes.value = e && e.totalEpisodes ? e.totalEpisodes : '';
+    form.querySelector(`input[name=status][value=${e && e.statusManual ? e.status || 'auto' : 'auto'}]`).checked = true;
+    syncTypeClass();
     setRating(e ? e.rating : 0);
     setPicked(e && e.tmdbId ? { tmdbId: e.tmdbId, posterPath: e.posterPath, title: e.title, mediaType: e.mediaType } : null);
     hideSuggest();
@@ -132,11 +143,30 @@
       note: form.elements.note.value.trim(),
       tmdbId: tmdb ? tmdb.tmdbId : null,
       posterPath: tmdb ? tmdb.posterPath : null,
+      ...statusFields(),
     });
+    backfillEpisodes();
     editor.close();
     toast(editingId ? '已更新' : '已新增');
   });
   $('#cancelBtn').onclick = () => editor.close();
+
+  function syncTypeClass() {
+    form.classList.toggle('is-movie', form.querySelector('input[name=mediaType]:checked').value === 'movie');
+  }
+  form.querySelectorAll('input[name=mediaType]').forEach(r => r.addEventListener('change', syncTypeClass));
+
+  // 表單的集數／看完了沒 → 資料欄位
+  function statusFields() {
+    const mediaType = form.querySelector('input[name=mediaType]:checked').value;
+    const pick = form.querySelector('input[name=status]:checked').value;
+    const ew = mediaType === 'tv' ? Number(form.elements.episodesWatched.value) || null : null;
+    const te = mediaType === 'tv' ? Number(form.elements.totalEpisodes.value) || null : null;
+    const f = { episodesWatched: ew, totalEpisodes: te, statusManual: pick !== 'auto' };
+    if (pick !== 'auto') f.status = pick;
+    else f.status = mediaType === 'movie' ? 'finished' : (ew && te ? (ew >= te ? 'finished' : 'watching') : '');
+    return f;
+  }
 
   // ---------- 片名搜尋（TMDB，經由 GAS） ----------
   const sg = $('#suggest');
@@ -184,6 +214,8 @@
     const cur = form.elements.genres.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
     form.elements.genres.value = [...new Set([...r.genres, ...cur])].join(', ');
     setPicked({ tmdbId: r.tmdbId, posterPath: r.posterPath, title: r.title, year: r.year, mediaType: r.mediaType });
+    form.elements.totalEpisodes.value = '';
+    syncTypeClass();
     hideSuggest();
   });
   form.elements.title.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !sg.hidden) { ev.preventDefault(); hideSuggest(); } });
@@ -272,7 +304,7 @@
     if (backfilling) { again = true; return; }
     const tried = new Set(Store.local().posterTried || []);
     const todo = Store.all().filter(e => !e.posterPath && !e.tmdbId && !tried.has(e.id));
-    if (!todo.length) return;
+    if (!todo.length) { backfillEpisodes(); return; }
     backfilling = true;
     try {
       for (const e of todo) {
@@ -294,6 +326,7 @@
       Store.setLocal({ posterTried: [...tried] });
       backfilling = false;
       if (again) { again = false; backfillPosters(); }
+      else backfillEpisodes();
     }
   }
 
@@ -306,8 +339,40 @@
     toast(`已刪除 ${n} 筆`);
     await doSync(false);
   };
+  // ---------- 向 TMDB 查總集數，判斷看完了沒 ----------
+  let epBusy = false, epAgain = false;
+  async function backfillEpisodes() {
+    if (!Store.local().gasUrl) return;
+    if (epBusy) { epAgain = true; return; }
+    const tried = new Set(Store.local().epTried || []);
+    const todo = Store.all().filter(e => e.mediaType === 'tv' && e.tmdbId && !e.totalEpisodes && !tried.has(e.id));
+    if (!todo.length) return;
+    epBusy = true;
+    try {
+      for (let i = 0; i < todo.length; i += 20) {
+        const chunk = todo.slice(i, i + 20);
+        let results;
+        try { ({ results } = await Store.api('tmdbDetails', { items: chunk.map(e => ({ tmdbId: e.tmdbId, mediaType: 'tv' })) })); }
+        catch (err) { break; } // GAS 還沒更新或沒有 key：下次再試
+        const byId = new Map(results.filter(r => r.totalEpisodes).map(r => [r.tmdbId, r]));
+        chunk.forEach(e => tried.add(e.id));
+        for (const e of chunk) {
+          const r = byId.get(e.tmdbId), cur = Store.get(e.id);
+          if (!r || !cur || cur.totalEpisodes) continue;
+          const next = { ...cur, totalEpisodes: r.totalEpisodes };
+          const st = Store.autoStatus(next);
+          Store.save({ id: e.id, totalEpisodes: r.totalEpisodes, ...(st ? { status: st } : {}) });
+        }
+      }
+    } finally {
+      Store.setLocal({ epTried: [...tried] });
+      epBusy = false;
+      if (epAgain) { epAgain = false; backfillEpisodes(); }
+    }
+  }
+
   $('#netflixBtn').onclick = () => { $('#menu').close(); Netflix.open(); };
-  window.TVLog = { toast, backfillPosters };
+  window.TVLog = { toast, backfillPosters, backfillEpisodes };
 
   // ---------- start ----------
   Store.onChange(render);

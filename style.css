@@ -57,6 +57,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .item .note { color: #c8c8d4; font-size: 14px; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .item .tags { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
 .item .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
+.stag { display: inline-block; font-size: 12px; border-radius: 999px; padding: 0 8px; margin-left: 6px; vertical-align: 1px; white-space: nowrap; }
+.stag.finished { background: #2f5a45; color: #b8f0d0; }
+.stag.watching { background: #5c4a26; color: #ffd98a; }
+.seg3 span { font-size: 15px; padding: 9px 4px; }
+form.is-movie .tv-only { display: none; }
 .rstars { color: var(--star); letter-spacing: 1px; white-space: nowrap; }
 .rstars .off { color: #576078; }
 
