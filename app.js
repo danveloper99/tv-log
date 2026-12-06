@@ -1,0 +1,302 @@
+(() => {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  const TYPE_LABEL = { tv: '電視劇', movie: '電影' };
+  const DEFAULT_PLATFORMS = ['Netflix', 'Disney+', 'Max', 'Apple TV+', 'Prime Video', 'friDay影音', 'LINE TV', 'myVideo', 'KKTV', 'Catchplay+', '愛奇藝', 'YouTube', '第四台', '電影院', '飛機上'];
+
+  const state = { type: '', q: '', sort: 'date' };
+  const POSTER = 'https://image.tmdb.org/t/p/w92';
+  const POSTER_LIST = 'https://image.tmdb.org/t/p/w154';
+
+  // ---------- toast ----------
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  // ---------- render ----------
+  function stars(n) {
+    if (!n) return '<span class="muted small">未評分</span>';
+    return `<span class="rstars" aria-label="${n} 星">${'★'.repeat(n)}<span class="off">${'★'.repeat(5 - n)}</span></span>`;
+  }
+
+  function coverHtml(e) {
+    if (e.posterPath) return `<img class="poster" loading="lazy" alt="" src="${POSTER_LIST}${esc(e.posterPath)}">`;
+    let h = 0; for (const ch of e.title) h = (h * 31 + ch.codePointAt(0)) % 360;
+    return `<span class="poster cover" aria-hidden="true" style="background:linear-gradient(160deg,hsl(${h} 45% 48%),hsl(${(h + 40) % 360} 50% 30%))">${esc([...e.title][0] || '?')}</span>`;
+  }
+
+  function render() {
+    const all = Store.all();
+    // stats
+    const year = String(new Date().getFullYear());
+    const rated = all.filter(e => e.rating);
+    const avg = rated.length ? (rated.reduce((a, e) => a + e.rating, 0) / rated.length).toFixed(1) : '–';
+    $('#stats').innerHTML = `
+      <div class="stat"><b>${all.length}</b><span>總共看過</span></div>
+      <div class="stat"><b>${all.filter(e => (e.watchedAt || '').startsWith(year)).length}</b><span>${year} 年</span></div>
+      <div class="stat"><b>${avg}</b><span>平均評分</span></div>`;
+
+    // filter + sort
+    const q = state.q.trim().toLowerCase();
+    let list = all.filter(e => (!state.type || e.mediaType === state.type) &&
+      (!q || [e.title, e.platform, e.note, ...(e.genres || [])].join(' ').toLowerCase().includes(q)));
+    if (state.sort === 'rating') list.sort((a, b) => b.rating - a.rating || b.watchedAt.localeCompare(a.watchedAt));
+    else if (state.sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hant'));
+    else list.sort((a, b) => b.watchedAt.localeCompare(a.watchedAt) || b.updatedAt.localeCompare(a.updatedAt));
+
+    const el = $('#list');
+    if (!all.length) {
+      el.innerHTML = `<div class="empty"><b>🎬</b>還沒有紀錄。按右下角 ＋ 加入第一部看過的劇或電影。</div>`;
+      return;
+    }
+    if (!list.length) { el.innerHTML = `<div class="empty">找不到符合的紀錄。</div>`; return; }
+
+    let html = '', lastMonth = null;
+    for (const e of list) {
+      if (state.sort === 'date') {
+        const m = (e.watchedAt || '').slice(0, 7);
+        if (m !== lastMonth) { html += `<div class="month">${m ? m.replace('-', ' 年 ') + ' 月' : '未填日期'}</div>`; lastMonth = m; }
+      }
+      html += `<button class="item" data-id="${esc(e.id)}">
+        ${coverHtml(e)}
+        <span class="main">
+          <div class="title"><span class="badge ${e.mediaType}">${TYPE_LABEL[e.mediaType]}</span>${esc(e.title)}</div>
+          <div class="meta">${stars(e.rating)} · ${esc(e.watchedAt)}${e.platform ? ' · ' + esc(e.platform) : ''}</div>
+          ${e.genres && e.genres.length ? `<div class="tags">${e.genres.map(g => `<span class="tag">${esc(g)}</span>`).join('')}</div>` : ''}
+          ${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}
+        </span>
+      </button>`;
+    }
+    el.innerHTML = html;
+  }
+
+  function refreshDatalists() {
+    const all = Store.all();
+    const used = [...new Set(all.map(e => e.platform).filter(Boolean))];
+    const platforms = [...used, ...DEFAULT_PLATFORMS.filter(p => !used.includes(p))];
+    $('#whereList').innerHTML = platforms.map(p => `<option value="${esc(p)}">`).join('');
+    const genres = [...new Set(all.flatMap(e => e.genres || []))];
+    $('#genreList').innerHTML = genres.map(g => `<option value="${esc(g)}">`).join('');
+  }
+
+  // ---------- editor ----------
+  const form = $('#form'), editor = $('#editor');
+  let editingId = null;
+  let tmdb = null; // 目前選定的 TMDB 片 { tmdbId, posterPath, title, year, mediaType }
+
+  function setRating(n) {
+    form.elements.rating.value = n;
+    document.querySelectorAll('#starInput button').forEach(b => b.classList.toggle('on', Number(b.dataset.v) <= n));
+  }
+  $('#starInput').addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if (!b) return;
+    const v = Number(b.dataset.v);
+    setRating(Number(form.elements.rating.value) === v ? 0 : v); // 再點一次同一顆可清除
+  });
+
+  function openEditor(id) {
+    editingId = id || null;
+    const e = id ? Store.get(id) : null;
+    form.reset();
+    $('#formTitle').textContent = e ? '編輯紀錄' : '新增紀錄';
+    form.elements.title.value = e ? e.title : '';
+    form.querySelector(`input[name=mediaType][value=${e ? e.mediaType : 'tv'}]`).checked = true;
+    form.elements.watchedAt.value = e ? e.watchedAt : today();
+    form.elements.platform.value = e ? e.platform : '';
+    form.elements.genres.value = e ? (e.genres || []).join(', ') : '';
+    form.elements.note.value = e ? e.note : '';
+    setRating(e ? e.rating : 0);
+    setPicked(e && e.tmdbId ? { tmdbId: e.tmdbId, posterPath: e.posterPath, title: e.title, mediaType: e.mediaType } : null);
+    hideSuggest();
+    $('#deleteBtn').hidden = !e;
+    refreshDatalists();
+    editor.showModal();
+    if (!e) form.elements.title.focus();
+  }
+
+  form.addEventListener('submit', ev => {
+    ev.preventDefault();
+    const title = form.elements.title.value.trim();
+    if (!title) { form.elements.title.focus(); return; }
+    Store.save({
+      ...(editingId ? { id: editingId } : {}),
+      title,
+      mediaType: form.querySelector('input[name=mediaType]:checked').value,
+      watchedAt: form.elements.watchedAt.value,
+      platform: form.elements.platform.value.trim(),
+      rating: Number(form.elements.rating.value),
+      genres: form.elements.genres.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean),
+      note: form.elements.note.value.trim(),
+      tmdbId: tmdb ? tmdb.tmdbId : null,
+      posterPath: tmdb ? tmdb.posterPath : null,
+    });
+    editor.close();
+    toast(editingId ? '已更新' : '已新增');
+  });
+  $('#cancelBtn').onclick = () => editor.close();
+
+  // ---------- 片名搜尋（TMDB，經由 GAS） ----------
+  const sg = $('#suggest');
+  let sgTimer, sgSeq = 0, sgResults = [];
+  function hideSuggest() { sg.hidden = true; sg.innerHTML = ''; }
+  function setPicked(p) {
+    tmdb = p;
+    const el = $('#picked');
+    if (!p) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = `${p.posterPath ? `<img class="poster" alt="" src="${POSTER}${esc(p.posterPath)}">` : ''}
+      <span>已對應 TMDB：${esc(p.title)}${p.year ? '（' + esc(p.year) + '）' : ''}</span>
+      <button type="button" class="x" aria-label="取消對應">×</button>`;
+    el.querySelector('.x').onclick = () => setPicked(null);
+  }
+  form.elements.title.addEventListener('input', () => {
+    const q = form.elements.title.value.trim();
+    if (tmdb && q !== tmdb.title) setPicked(null);
+    clearTimeout(sgTimer);
+    if (q.length < 1 || !Store.local().gasUrl) { hideSuggest(); return; }
+    sgTimer = setTimeout(async () => {
+      const seq = ++sgSeq;
+      sg.hidden = false; sg.innerHTML = '<div class="msg">搜尋中…</div>';
+      try {
+        const { results } = await Store.api('tmdbSearch', { query: q });
+        if (seq !== sgSeq) return;
+        sgResults = results;
+        sg.innerHTML = results.length ? results.map((r, i) => `<button type="button" data-i="${i}">
+            ${r.posterPath ? `<img class="poster" loading="lazy" alt="" src="${POSTER}${esc(r.posterPath)}">` : '<span class="poster"></span>'}
+            <span class="sg-main"><div class="sg-title">${esc(r.title)}</div>
+            <div class="sg-sub">${TYPE_LABEL[r.mediaType]}${r.year ? ' · ' + esc(r.year) : ''}${r.originalTitle && r.originalTitle !== r.title ? ' · ' + esc(r.originalTitle) : ''}</div>
+            <div class="sg-sub">${esc(r.genres.join('、'))}</div></span></button>`).join('')
+          : '<div class="msg">找不到，可以直接手動填。</div>';
+      } catch (err) {
+        if (seq !== sgSeq) return;
+        sg.innerHTML = `<div class="msg">${err.message === 'NO_TMDB_KEY' ? '還沒設定 TMDB 金鑰，類型請先手動填。' : '搜尋失敗，可以直接手動填。'}</div>`;
+      }
+    }, 400);
+  });
+  sg.addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-i]'); if (!b) return;
+    const r = sgResults[Number(b.dataset.i)];
+    form.elements.title.value = r.title;
+    form.querySelector(`input[name=mediaType][value=${r.mediaType}]`).checked = true;
+    const cur = form.elements.genres.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
+    form.elements.genres.value = [...new Set([...r.genres, ...cur])].join(', ');
+    setPicked({ tmdbId: r.tmdbId, posterPath: r.posterPath, title: r.title, year: r.year, mediaType: r.mediaType });
+    hideSuggest();
+  });
+  form.elements.title.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !sg.hidden) { ev.preventDefault(); hideSuggest(); } });
+  $('#deleteBtn').onclick = () => {
+    const e = Store.get(editingId);
+    if (e && confirm(`刪除「${e.title}」？`)) { Store.remove(editingId); editor.close(); toast('已刪除'); }
+  };
+
+  $('#addBtn').onclick = () => openEditor();
+  $('#list').addEventListener('click', ev => { const b = ev.target.closest('.item'); if (b) openEditor(b.dataset.id); });
+
+  // ---------- filters ----------
+  $('#search').addEventListener('input', ev => { state.q = ev.target.value; render(); });
+  $('#sort').addEventListener('change', ev => { state.sort = ev.target.value; render(); });
+  $('#typeChips').addEventListener('click', ev => {
+    const b = ev.target.closest('.chip'); if (!b) return;
+    state.type = b.dataset.type;
+    document.querySelectorAll('#typeChips .chip').forEach(c => c.classList.toggle('on', c === b));
+    render();
+  });
+
+  // ---------- menu: sync / export / import ----------
+  function syncStatusText() {
+    const l = Store.local();
+    if (!l.gasUrl) return '還沒設定同步，資料只存在這個瀏覽器。';
+    return l.lastSyncAt ? `已設定同步。上次同步：${new Date(l.lastSyncAt).toLocaleString('zh-TW')}` : '已設定同步，還沒成功同步過。';
+  }
+  $('#menuBtn').onclick = () => { $('#syncStatus').textContent = syncStatusText(); $('#menu').showModal(); };
+  $('#closeMenu').onclick = () => $('#menu').close();
+
+  async function doSync(showToast) {
+    try {
+      const r = await Store.sync();
+      if (r.skipped) { if (showToast) toast('請先到「同步設定」填網址'); return; }
+      if (showToast) toast(r.added || r.updated ? `同步完成：新增 ${r.added}、更新 ${r.updated}` : '同步完成');
+    } catch (err) {
+      toast('同步失敗：' + err.message);
+    }
+    $('#syncStatus').textContent = syncStatusText();
+  }
+  Store.onError = err => toast('同步失敗：' + err.message);
+  $('#syncNowBtn').onclick = () => doSync(true);
+
+  const settings = $('#settings'), sform = $('#settingsForm');
+  $('#settingsBtn').onclick = () => {
+    const l = Store.local();
+    sform.elements.gasUrl.value = l.gasUrl || ''; sform.elements.token.value = l.token || '';
+    settings.showModal();
+  };
+  $('#settingsCancel').onclick = () => settings.close();
+  sform.addEventListener('submit', ev => {
+    ev.preventDefault();
+    Store.setLocal({ gasUrl: sform.elements.gasUrl.value.trim(), token: sform.elements.token.value.trim() });
+    settings.close();
+    doSync(true).then(backfillPosters);
+  });
+
+  $('#exportBtn').onclick = () => {
+    const data = { app: 'tvlog', version: 1, exportedAt: new Date().toISOString(), entries: Store.raw() };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `追劇紀錄備份-${today()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('已匯出');
+  };
+  $('#importFile').addEventListener('change', async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      const list = Array.isArray(data) ? data : data.entries;
+      if (!Array.isArray(list)) throw new Error('格式不對');
+      const r = Store.merge(list);
+      toast(`匯入完成：新增 ${r.added}、更新 ${r.updated}`);
+      $('#menu').close();
+    } catch (err) { toast('匯入失敗：' + err.message); }
+    ev.target.value = '';
+  });
+
+  // ---------- 幫沒有海報的舊紀錄補海報 ----------
+  // 用片名查 TMDB，取第一個同類型（劇／電影）的結果。每筆只試一次，存在這台裝置。
+  let backfilling = false;
+  async function backfillPosters() {
+    if (backfilling || !Store.local().gasUrl) return;
+    const tried = new Set(Store.local().posterTried || []);
+    const todo = Store.all().filter(e => !e.posterPath && !e.tmdbId && !tried.has(e.id));
+    if (!todo.length) return;
+    backfilling = true;
+    try {
+      for (const e of todo.slice(0, 20)) {
+        tried.add(e.id);
+        try {
+          const { results } = await Store.api('tmdbSearch', { query: e.title });
+          const r = results.find(x => x.mediaType === e.mediaType && x.posterPath);
+          const cur = Store.get(e.id);
+          if (r && cur && !cur.posterPath) {
+            Store.save({ id: e.id, tmdbId: r.tmdbId, posterPath: r.posterPath, genres: cur.genres.length ? cur.genres : r.genres });
+          }
+        } catch (err) {
+          if (err.message === 'NO_TMDB_KEY') break;
+        }
+      }
+    } finally {
+      Store.setLocal({ posterTried: [...tried] });
+      backfilling = false;
+    }
+  }
+
+  // ---------- start ----------
+  Store.onChange(render);
+  render();
+  doSync(false).then(backfillPosters);
+  // 從背景回到前景時（例如手機切回來）再同步一次
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doSync(false); });
+})();
