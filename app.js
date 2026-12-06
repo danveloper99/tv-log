@@ -9,6 +9,18 @@
   const POSTER = 'https://image.tmdb.org/t/p/w92';
   const POSTER_LIST = 'https://image.tmdb.org/t/p/w154';
 
+  // ---------- 每個彈跳視窗右上角都有固定的 X ----------
+  const origShowModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    if (!this.querySelector(':scope > .dlg-x') && !this.querySelector('[data-act=close]')) {
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'dlg-x'; x.setAttribute('aria-label', '關閉'); x.textContent = '✕';
+      x.addEventListener('click', () => this.close());
+      this.insertBefore(x, this.firstChild);
+    }
+    return origShowModal.call(this);
+  };
+
   // ---------- toast ----------
   let toastTimer;
   function toast(msg) {
@@ -298,6 +310,7 @@
   };
 
   $('#addBtn').onclick = () => openEditor();
+  $('#topBtn').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   $('#list').addEventListener('click', ev => { const b = ev.target.closest('.item'); if (b) openEditor(b.dataset.id); });
 
   // ---------- filters ----------
