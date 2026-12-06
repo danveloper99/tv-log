@@ -28,7 +28,31 @@
 
 之後每次新增、編輯、刪除都會自動同步；打開網頁或手機切回來時也會抓一次最新資料。
 
-> 改了 `Code.gs` 之後要「部署 → 管理部署作業 → 編輯 → 版本選新版本」，網址才會用到新程式碼。
+> 改了 `Code.gs` 之後要「部署 → 管理部署作業 → 編輯 → 版本選新版本」，網址才會用到新程式碼。設定好下面的自動部署就不用手動做了。
+
+## GAS 自動部署（一次性設定）
+
+設定完之後，每次 `gas/` 有改動推到 `main`，GitHub Actions 會自動把程式碼推到 Apps Script，並更新**原本那個**部署，`/exec` 網址不會變。也可以在 repo 的 Actions →「部署 GAS」→ Run workflow 手動跑。
+
+1. 打開 https://script.google.com/home/usersettings ，把「Google Apps Script API」切成**開啟**。
+2. 在電腦的 PowerShell 執行（需要已裝 Node.js），會開瀏覽器請你用同一個 Google 帳號授權：
+   ```powershell
+   npx @google/clasp@2.4.2 login
+   ```
+   成功後會在 `C:\Users\你的名字\.clasprc.json` 產生授權檔。版本請用 2.4.2，跟自動部署用的一致。
+3. 找兩個 ID：
+   - **SCRIPT_ID**：Apps Script 編輯器左側齒輪「專案設定」→「指令碼 ID」。
+   - **DEPLOYMENT_ID**：「部署 → 管理部署作業」→ 點目前的網頁應用程式 →「部署作業 ID」（`AKfy` 開頭那串）。
+4. 到 repo 的 Settings → Secrets and variables → Actions → New repository secret，新增三個：
+   - `SCRIPT_ID`、`DEPLOYMENT_ID`：貼上第 3 步的值。
+   - `CLASPRC_JSON`：在 PowerShell 執行 `Get-Content $HOME\.clasprc.json -Raw | Set-Clipboard`，直接貼上剪貼簿內容。
+   （有裝 GitHub CLI 的話也可以：`Get-Content $HOME\.clasprc.json -Raw | gh secret set CLASPRC_JSON -R danveloper99/tv-log`）
+5. 到 Actions →「部署 GAS」→ Run workflow 跑一次，綠勾就完成了。
+
+注意：
+- 自動部署會讓線上專案跟 `gas/` 資料夾**完全一樣**：只在線上編輯器新增、沒放進 repo 的檔案會被刪掉。以後改 GAS 請改 repo 裡的檔案。
+- `.clasprc.json` 等於你 Google 帳號操作 Apps Script 的鑰匙，不要貼到聊天、issue 或 commit 裡。要撤銷時到 https://myaccount.google.com/permissions 移除「clasp」的存取權。
+- 指令碼屬性（`APP_TOKEN`、`TMDB_API_KEY`）不受影響，不會被覆蓋。
 
 ## 資料存在哪
 

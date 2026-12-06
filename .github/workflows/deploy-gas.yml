@@ -1,0 +1,67 @@
+# 每次 main 上的 gas/ 有變動，就把 gas/ 推到 Apps Script 並更新「既有」的網頁應用程式部署，
+# 所以 /exec 網址永遠不變。需要的 repo Secrets（一次性設定，見 README「GAS 自動部署」）：
+#   CLASPRC_JSON   你電腦上 clasp login 產生的 ~/.clasprc.json 全文
+#   SCRIPT_ID      Apps Script 專案 ID
+#   DEPLOYMENT_ID  現有網頁應用程式部署的 ID（AKfy... 開頭）
+name: 部署 GAS
+
+on:
+  push:
+    branches: [main]
+    paths: ['gas/**', '.github/workflows/deploy-gas.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-gas
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 安裝 clasp
+        run: npm install -g @google/clasp@2.4.2
+
+      - name: 寫入授權與專案設定
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$SCRIPT_ID" ]; then
+            echo "::error::缺少 CLASPRC_JSON 或 SCRIPT_ID Secret"; exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          printf '{"scriptId":"%s","rootDir":"gas"}' "$SCRIPT_ID" > .clasp.json
+
+      # repo 裡沒有 appsscript.json 時，沿用線上專案現有的設定（時區、網頁應用程式權限）
+      - name: 取得線上的 appsscript.json
+        if: hashFiles('gas/appsscript.json') == ''
+        env:
+          SCRIPT_ID: ${{ secrets.SCRIPT_ID }}
+        run: |
+          mkdir -p /tmp/remote && cd /tmp/remote
+          printf '{"scriptId":"%s"}' "$SCRIPT_ID" > .clasp.json
+          clasp pull
+          cp appsscript.json "$GITHUB_WORKSPACE/gas/appsscript.json"
+
+      - name: 推送程式碼
+        run: clasp push --force
+
+      - name: 更新既有部署（/exec 網址不變）
+        env:
+          DEPLOYMENT_ID: ${{ secrets.DEPLOYMENT_ID }}
+        run: |
+          if [ -z "$DEPLOYMENT_ID" ]; then
+            echo "::error::缺少 DEPLOYMENT_ID Secret"; exit 1
+          fi
+          clasp deploy --deploymentId "$DEPLOYMENT_ID" --description "GitHub ${GITHUB_SHA::7}"
+
+      - name: 清除授權檔
+        if: always()
+        run: rm -f "$HOME/.clasprc.json" .clasp.json
